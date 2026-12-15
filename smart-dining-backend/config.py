@@ -23,6 +23,8 @@ LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "12"))
 LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "0"))  # fallback model is the retry
 # Sentiment uses fast heuristics by default; set true to add an LLM call per message.
 ENABLE_LLM_SENTIMENT = _bool("ENABLE_LLM_SENTIMENT", False)
+# Rewrite template replies (cart/checkout/order) in Zara's warm voice via the fast model
+HUMANIZE_REPLIES = _bool("HUMANIZE_REPLIES", True)
 
 # ── Infra ────────────────────────────────────────────────────────────────────
 REDIS_URL = os.getenv("REDIS_URL", "")

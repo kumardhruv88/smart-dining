@@ -5,30 +5,39 @@ import { useAppStore } from '@/store'
 import { SuggestionCard, type SuggestionItem } from './SuggestionCard'
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Multilingual content — prompts are written in the chosen language so the
-// assistant (which mirrors the guest's language) answers in it too.
+// Multilingual content. The picked language is sent to the backend, which
+// replies in it (native script for regional languages; dish names stay as-is).
 // ─────────────────────────────────────────────────────────────────────────────
 
-type Lang = 'en' | 'hi' | 'te'
+type Lang = 'en' | 'hing' | 'hi' | 'te' | 'ta' | 'kn' | 'bn' | 'mr'
 
-const LANGS: { id: Lang; label: string; voice: string }[] = [
-  { id: 'en', label: 'English', voice: 'en-IN' },
-  { id: 'hi', label: 'Hinglish', voice: 'hi-IN' },
-  { id: 'te', label: 'Telugu', voice: 'te-IN' },
+const LANGS: { id: Lang; label: string; api: string; voice: string }[] = [
+  { id: 'en', label: 'English', api: 'english', voice: 'en-IN' },
+  { id: 'hing', label: 'Hinglish', api: 'hinglish', voice: 'hi-IN' },
+  { id: 'hi', label: 'हिन्दी', api: 'hindi', voice: 'hi-IN' },
+  { id: 'te', label: 'తెలుగు', api: 'telugu', voice: 'te-IN' },
+  { id: 'ta', label: 'தமிழ்', api: 'tamil', voice: 'ta-IN' },
+  { id: 'kn', label: 'ಕನ್ನಡ', api: 'kannada', voice: 'kn-IN' },
+  { id: 'bn', label: 'বাংলা', api: 'bengali', voice: 'bn-IN' },
+  { id: 'mr', label: 'मराठी', api: 'marathi', voice: 'mr-IN' },
 ]
+const LANG_IDS = LANGS.map((l) => l.id) as string[]
+
+type Starter = { title: string; sub: string; msg: string }
+type Tap = { label: string; msg: string }
 
 const CONTENT: Record<Lang, {
   title: string
   subtitle: string
   placeholder: string
-  starters: { title: string; sub: string; msg: string }[]
-  services: { label: string; msg: string }[]
-  taps: { label: string; msg: string }[]
+  starters: Starter[]
+  services: Tap[]
+  taps: Tap[]
   greet: string
 }> = {
   en: {
-    title: 'What would you like today?',
-    subtitle: 'Ask for recommendations, add dishes or place your order. Zara understands English, Hinglish and Telugu-English.',
+    title: 'What are you craving today?',
+    subtitle: 'Ask for recommendations, add dishes or place your order. Pick any language above and Zara will reply in it.',
     placeholder: 'Ask Zara, e.g. "paneer under 300"',
     starters: [
       { title: "Chef's bestsellers", sub: 'Most ordered dishes', msg: 'Show me your bestsellers' },
@@ -52,9 +61,9 @@ const CONTENT: Record<Lang, {
     ],
     greet: 'hi',
   },
-  hi: {
-    title: 'Aaj kya khana pasand karenge?',
-    subtitle: 'Recommendation maango, dish add karo ya order place karo. Hindi, Hinglish ya English, kisi mein bhi likho.',
+  hing: {
+    title: 'Aaj kya khane ka mood hai?',
+    subtitle: 'Recommendation maango, dish add karo ya order place karo. Zara Hinglish mein baat karegi.',
     placeholder: 'Zara se poocho, jaise "300 ke andar paneer"',
     starters: [
       { title: 'Bestsellers', sub: 'Sabse zyada order hone wale', msg: 'Sabse best kya hai yahan?' },
@@ -74,34 +83,152 @@ const CONTENT: Record<Lang, {
       { label: 'Pet bhar', msg: 'Kuch filling main course batao' },
       { label: 'Meetha', msg: 'Kuch meetha chahiye' },
       { label: 'Drinks', msg: 'Order ke saath kya peena accha rahega?' },
-      { label: 'Bina dairy', msg: 'Dairy free kuch batao' },
     ],
     greet: 'namaste',
   },
-  te: {
-    title: 'Ivala emi tinalani undi?',
-    subtitle: 'Recommendations adagandi, dishes add cheyyandi leda order place cheyyandi. Telugu-English lo kuda matladavachu.',
-    placeholder: 'Zara ni adagandi, e.g. "spicy ga emaina cheppu"',
+  hi: {
+    title: 'आज क्या खाना पसंद करेंगे?',
+    subtitle: 'सुझाव माँगिए, डिश जोड़िए या ऑर्डर कीजिए। ज़ारा हिन्दी में जवाब देगी।',
+    placeholder: 'ज़ारा से पूछें, जैसे "300 के अंदर पनीर"',
     starters: [
-      { title: 'Bestsellers', sub: 'Ekkuva order ayye dishes', msg: 'Ikkada best emi undi cheppu' },
-      { title: 'Veg ₹300 lopu', sub: 'Budget friendly', msg: '300 rupees lopu veg emaina cheppu' },
-      { title: 'Spicy ga', sub: 'Karam ga unde dishes', msg: 'Konchem spicy ga emaina kavali' },
-      { title: 'Group kosam', sub: 'Share cheyyadaniki', msg: 'Memu 4 mandi unnam, emi order cheyyali?' },
+      { title: 'बेस्टसेलर', sub: 'सबसे ज़्यादा ऑर्डर होने वाले', msg: 'यहाँ का सबसे अच्छा क्या है?' },
+      { title: '₹300 में शाकाहारी', sub: 'बजट के अनुकूल', msg: '300 रुपये के अंदर शाकाहारी कुछ बताइए' },
+      { title: 'कुछ तीखा', sub: 'चटपटा और मसालेदार', msg: 'कुछ तीखा सुझाइए' },
+      { title: 'ग्रुप के लिए', sub: 'मिलकर खाने का प्लान', msg: 'हम 4 लोग हैं, क्या ऑर्डर करें?' },
     ],
     services: [
-      { label: 'Waiter ni pilavandi', msg: 'Please call the waiter' },
-      { label: 'Order status', msg: 'Naa order eppudu vastundi?' },
-      { label: 'Bill kavali', msg: 'Bill ivvandi' },
-      { label: 'Cart chupinchu', msg: "What's in my cart?" },
+      { label: 'वेटर बुलाइए', msg: 'वेटर को बुला दीजिए' },
+      { label: 'ऑर्डर स्टेटस', msg: 'मेरा ऑर्डर कब आएगा?' },
+      { label: 'बिल चाहिए', msg: 'बिल ले आइए' },
+      { label: 'कार्ट देखें', msg: 'मेरे कार्ट में क्या है?' },
     ],
     taps: [
-      { label: 'Spicy', msg: 'Konchem spicy ga emaina cheppu' },
-      { label: 'Light', msg: 'Light ga emaina kavali' },
-      { label: 'Filling', msg: 'Filling main course cheppu' },
-      { label: 'Sweet', msg: 'Sweet emaina kavali' },
-      { label: 'Drinks', msg: 'Drinks emi bagundi?' },
+      { label: 'तीखा', msg: 'कुछ तीखा बताइए' },
+      { label: 'हल्का', msg: 'कुछ हल्का खाना है' },
+      { label: 'मीठा', msg: 'कुछ मीठा चाहिए' },
+      { label: 'ड्रिंक्स', msg: 'साथ में क्या पीना अच्छा रहेगा?' },
     ],
-    greet: 'namaskaram',
+    greet: 'नमस्ते',
+  },
+  te: {
+    title: 'ఈరోజు ఏం తినాలనుకుంటున్నారు?',
+    subtitle: 'సూచనలు అడగండి, డిష్‌లు జోడించండి లేదా ఆర్డర్ చేయండి. జారా తెలుగులో జవాబిస్తుంది.',
+    placeholder: 'జారాని అడగండి, ఉదా: "300 లోపు పనీర్"',
+    starters: [
+      { title: 'బెస్ట్‌సెల్లర్స్', sub: 'ఎక్కువగా ఆర్డర్ అయ్యేవి', msg: 'ఇక్కడ బెస్ట్ ఏమిటి?' },
+      { title: '₹300 లోపు వెజ్', sub: 'బడ్జెట్‌కు తగినవి', msg: '300 రూపాయల లోపు వెజ్ ఏమైనా చెప్పండి' },
+      { title: 'కారంగా ఏదైనా', sub: 'స్పైసీ రుచులు', msg: 'కారంగా ఏదైనా సూచించండి' },
+      { title: 'గ్రూప్ కోసం', sub: 'అందరూ పంచుకునేలా', msg: 'మేము 4 మంది ఉన్నాం, ఏం ఆర్డర్ చేయాలి?' },
+    ],
+    services: [
+      { label: 'వెయిటర్‌ను పిలవండి', msg: 'దయచేసి వెయిటర్‌ను పిలవండి' },
+      { label: 'ఆర్డర్ స్టేటస్', msg: 'నా ఆర్డర్ ఎప్పుడు వస్తుంది?' },
+      { label: 'బిల్ కావాలి', msg: 'బిల్ ఇవ్వండి' },
+      { label: 'కార్ట్ చూపించు', msg: 'నా కార్ట్‌లో ఏముంది?' },
+    ],
+    taps: [
+      { label: 'కారం', msg: 'కారంగా ఏదైనా చెప్పండి' },
+      { label: 'తేలికగా', msg: 'తేలికైనది ఏదైనా కావాలి' },
+      { label: 'స్వీట్', msg: 'స్వీట్ ఏదైనా కావాలి' },
+      { label: 'డ్రింక్స్', msg: 'ఏ డ్రింక్ బాగుంటుంది?' },
+    ],
+    greet: 'నమస్కారం',
+  },
+  ta: {
+    title: 'இன்று என்ன சாப்பிட விரும்புகிறீர்கள்?',
+    subtitle: 'பரிந்துரைகள் கேளுங்கள், உணவுகளைச் சேர்க்கவும் அல்லது ஆர்டர் செய்யவும். ஜாரா தமிழில் பதில் சொல்வார்.',
+    placeholder: 'ஜாராவிடம் கேளுங்கள், உதா: "300க்குள் பனீர்"',
+    starters: [
+      { title: 'பெஸ்ட்செல்லர்ஸ்', sub: 'அதிகம் ஆர்டர் ஆனவை', msg: 'இங்கே சிறந்தது எது?' },
+      { title: '₹300க்குள் சைவம்', sub: 'பட்ஜெட்டுக்கு ஏற்றது', msg: '300 ரூபாய்க்குள் சைவ உணவு சொல்லுங்கள்' },
+      { title: 'காரமாக ஏதாவது', sub: 'சுவையான காரம்', msg: 'காரமாக ஏதாவது பரிந்துரையுங்கள்' },
+      { title: 'குழுவுக்காக', sub: 'பகிர்ந்து சாப்பிட', msg: 'நாங்கள் 4 பேர், என்ன ஆர்டர் செய்யலாம்?' },
+    ],
+    services: [
+      { label: 'வெயிட்டரை அழை', msg: 'தயவுசெய்து வெயிட்டரை அழையுங்கள்' },
+      { label: 'ஆர்டர் நிலை', msg: 'என் ஆர்டர் எப்போது வரும்?' },
+      { label: 'பில் வேண்டும்', msg: 'பில் கொடுங்கள்' },
+      { label: 'கார்ட் பார்', msg: 'என் கார்ட்டில் என்ன இருக்கிறது?' },
+    ],
+    taps: [
+      { label: 'காரம்', msg: 'காரமாக ஏதாவது சொல்லுங்கள்' },
+      { label: 'லேசானது', msg: 'லேசான உணவு வேண்டும்' },
+      { label: 'இனிப்பு', msg: 'இனிப்பு ஏதாவது வேண்டும்' },
+      { label: 'பானங்கள்', msg: 'என்ன பானம் நன்றாக இருக்கும்?' },
+    ],
+    greet: 'வணக்கம்',
+  },
+  kn: {
+    title: 'ಇಂದು ಏನು ತಿನ್ನಲು ಇಷ್ಟಪಡುತ್ತೀರಿ?',
+    subtitle: 'ಶಿಫಾರಸು ಕೇಳಿ, ತಿನಿಸು ಸೇರಿಸಿ ಅಥವಾ ಆರ್ಡರ್ ಮಾಡಿ. ಜಾರಾ ಕನ್ನಡದಲ್ಲಿ ಉತ್ತರಿಸುತ್ತಾಳೆ.',
+    placeholder: 'ಜಾರಾಳನ್ನು ಕೇಳಿ, ಉದಾ: "300ರೊಳಗೆ ಪನೀರ್"',
+    starters: [
+      { title: 'ಬೆಸ್ಟ್‌ಸೆಲ್ಲರ್ಸ್', sub: 'ಹೆಚ್ಚು ಆರ್ಡರ್ ಆಗುವವು', msg: 'ಇಲ್ಲಿ ಉತ್ತಮವಾದದ್ದು ಯಾವುದು?' },
+      { title: '₹300ರೊಳಗೆ ವೆಜ್', sub: 'ಬಜೆಟ್ ಸ್ನೇಹಿ', msg: '300 ರೂಪಾಯಿಯೊಳಗೆ ವೆಜ್ ಏನಾದರೂ ಹೇಳಿ' },
+      { title: 'ಖಾರವಾಗಿ ಏನಾದರೂ', sub: 'ಮಸಾಲೆಯುಕ್ತ ರುಚಿ', msg: 'ಖಾರವಾದದ್ದು ಏನಾದರೂ ಸೂಚಿಸಿ' },
+      { title: 'ಗುಂಪಿಗಾಗಿ', sub: 'ಹಂಚಿಕೊಳ್ಳಲು', msg: 'ನಾವು 4 ಜನ ಇದ್ದೇವೆ, ಏನು ಆರ್ಡರ್ ಮಾಡಬೇಕು?' },
+    ],
+    services: [
+      { label: 'ವೇಟರ್ ಕರೆಯಿರಿ', msg: 'ದಯವಿಟ್ಟು ವೇಟರ್ ಕರೆಯಿರಿ' },
+      { label: 'ಆರ್ಡರ್ ಸ್ಥಿತಿ', msg: 'ನನ್ನ ಆರ್ಡರ್ ಯಾವಾಗ ಬರುತ್ತದೆ?' },
+      { label: 'ಬಿಲ್ ಬೇಕು', msg: 'ಬಿಲ್ ಕೊಡಿ' },
+      { label: 'ಕಾರ್ಟ್ ತೋರಿಸಿ', msg: 'ನನ್ನ ಕಾರ್ಟ್‌ನಲ್ಲಿ ಏನಿದೆ?' },
+    ],
+    taps: [
+      { label: 'ಖಾರ', msg: 'ಖಾರವಾಗಿ ಏನಾದರೂ ಹೇಳಿ' },
+      { label: 'ಹಗುರ', msg: 'ಹಗುರವಾದದ್ದು ಬೇಕು' },
+      { label: 'ಸಿಹಿ', msg: 'ಸಿಹಿ ಏನಾದರೂ ಬೇಕು' },
+      { label: 'ಪಾನೀಯ', msg: 'ಯಾವ ಪಾನೀಯ ಚೆನ್ನಾಗಿರುತ್ತದೆ?' },
+    ],
+    greet: 'ನಮಸ್ಕಾರ',
+  },
+  bn: {
+    title: 'আজ কী খেতে ইচ্ছে করছে?',
+    subtitle: 'পরামর্শ চান, খাবার যোগ করুন বা অর্ডার দিন। জারা বাংলায় উত্তর দেবে।',
+    placeholder: 'জারাকে জিজ্ঞেস করুন, যেমন "300 টাকার মধ্যে পনির"',
+    starters: [
+      { title: 'বেস্টসেলার', sub: 'সবচেয়ে বেশি অর্ডার হয়', msg: 'এখানে সেরা কী?' },
+      { title: '₹300-এর মধ্যে নিরামিষ', sub: 'বাজেট ফ্রেন্ডলি', msg: '300 টাকার মধ্যে নিরামিষ কিছু বলুন' },
+      { title: 'ঝাল কিছু', sub: 'মশলাদার স্বাদ', msg: 'ঝাল কিছু সাজেস্ট করুন' },
+      { title: 'গ্রুপের জন্য', sub: 'ভাগ করে খাওয়ার', msg: 'আমরা 4 জন, কী অর্ডার করব?' },
+    ],
+    services: [
+      { label: 'ওয়েটার ডাকুন', msg: 'দয়া করে ওয়েটার ডাকুন' },
+      { label: 'অর্ডার স্ট্যাটাস', msg: 'আমার অর্ডার কখন আসবে?' },
+      { label: 'বিল চাই', msg: 'বিলটা দিন' },
+      { label: 'কার্ট দেখুন', msg: 'আমার কার্টে কী আছে?' },
+    ],
+    taps: [
+      { label: 'ঝাল', msg: 'ঝাল কিছু বলুন' },
+      { label: 'হালকা', msg: 'হালকা কিছু চাই' },
+      { label: 'মিষ্টি', msg: 'মিষ্টি কিছু চাই' },
+      { label: 'পানীয়', msg: 'কোন পানীয় ভালো হবে?' },
+    ],
+    greet: 'নমস্কার',
+  },
+  mr: {
+    title: 'आज काय खायला आवडेल?',
+    subtitle: 'शिफारसी विचारा, पदार्थ जोडा किंवा ऑर्डर करा. झारा मराठीत उत्तर देईल.',
+    placeholder: 'झाराला विचारा, उदा. "300 च्या आत पनीर"',
+    starters: [
+      { title: 'बेस्टसेलर', sub: 'सर्वाधिक ऑर्डर होणारे', msg: 'इथे सगळ्यात छान काय आहे?' },
+      { title: '₹300 च्या आत शाकाहारी', sub: 'बजेटमध्ये', msg: '300 रुपयांच्या आत शाकाहारी काहीतरी सांगा' },
+      { title: 'काहीतरी तिखट', sub: 'झणझणीत चव', msg: 'काहीतरी तिखट सुचवा' },
+      { title: 'ग्रुपसाठी', sub: 'वाटून खाण्यासाठी', msg: 'आम्ही 4 जण आहोत, काय ऑर्डर करावे?' },
+    ],
+    services: [
+      { label: 'वेटरला बोलवा', msg: 'कृपया वेटरला बोलवा' },
+      { label: 'ऑर्डर स्टेटस', msg: 'माझी ऑर्डर कधी येईल?' },
+      { label: 'बिल हवे', msg: 'बिल द्या' },
+      { label: 'कार्ट पहा', msg: 'माझ्या कार्टमध्ये काय आहे?' },
+    ],
+    taps: [
+      { label: 'तिखट', msg: 'काहीतरी तिखट सांगा' },
+      { label: 'हलके', msg: 'काहीतरी हलके हवे' },
+      { label: 'गोड', msg: 'काहीतरी गोड हवे' },
+      { label: 'पेय', msg: 'कोणते पेय छान राहील?' },
+    ],
+    greet: 'नमस्कार',
   },
 }
 
@@ -164,6 +291,7 @@ export function ChatDrawer() {
   const messages = chatMessages as ChatMsg[]
 
   const [lang, setLang] = useState<Lang>('en')
+  const [langReady, setLangReady] = useState(false)
   const [input, setInput] = useState('')
   const [isBusy, setIsBusy] = useState(false)
   const [isListening, setIsListening] = useState(false)
@@ -176,12 +304,10 @@ export function ChatDrawer() {
   // Remember language choice
   useEffect(() => {
     const saved = typeof window !== 'undefined' ? localStorage.getItem('zaraLang') : null
-    if (saved === 'en' || saved === 'hi' || saved === 'te') setLang(saved)
+    if (saved && LANG_IDS.includes(saved)) setLang(saved as Lang)
+    setLangReady(true)
   }, [])
-  const chooseLang = (l: Lang) => {
-    setLang(l)
-    localStorage.setItem('zaraLang', l)
-  }
+  const apiLang = LANGS.find((l) => l.id === lang)?.api ?? 'english'
 
   // Voice input in the selected language
   useEffect(() => {
@@ -275,7 +401,7 @@ export function ChatDrawer() {
     }
 
     try {
-      const res = await fetch(`/api/session/${sessionId}/ai/stream?message=${encodeURIComponent(message)}`)
+      const res = await fetch(`/api/session/${sessionId}/ai/stream?message=${encodeURIComponent(message)}&lang=${apiLang}`)
       if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
 
       const reader = res.body.getReader()
@@ -326,14 +452,14 @@ export function ChatDrawer() {
     } finally {
       setIsBusy(false)
     }
-  }, [isBusy, sessionId, addChatMessage, patchChatMessage, addToast, setCart, handleAction])
+  }, [isBusy, sessionId, apiLang, addChatMessage, patchChatMessage, addToast, setCart, handleAction])
 
   useEffect(() => {
-    if (isChatOpen && sessionId && chatMessages.length === 0 && !greetedRef.current) {
+    if (isChatOpen && langReady && sessionId && chatMessages.length === 0 && !greetedRef.current) {
       greetedRef.current = true
       send(c.greet, { hidden: true })
     }
-  }, [isChatOpen, sessionId, chatMessages.length, send, c.greet])
+  }, [isChatOpen, langReady, sessionId, chatMessages.length, send, c.greet])
 
   const handleAddSuggestion = useCallback(async (item: SuggestionItem) => {
     if (!sessionId) return false
@@ -359,6 +485,15 @@ export function ChatDrawer() {
   const resetChat = () => {
     greetedRef.current = false
     clearChat()
+  }
+
+  // Switching language before the guest has typed anything re-greets in the new language
+  const chooseLang = (l: Lang) => {
+    if (l === lang) return
+    setLang(l)
+    localStorage.setItem('zaraLang', l)
+    const guestSpoke = (chatMessages as ChatMsg[]).some((m) => m.sender === 'user')
+    if (!guestSpoke && !isBusy) resetChat()
   }
 
   const toggleListening = () => {
@@ -394,7 +529,8 @@ export function ChatDrawer() {
           </div>
         </header>
 
-        <div className="zara-langbar" role="tablist" aria-label="Language">
+        <div className="zara-langbar no-scrollbar" role="tablist" aria-label="Reply language">
+          <span className="zara-langbar__label">Reply in</span>
           {LANGS.map((l) => (
             <button
               key={l.id}

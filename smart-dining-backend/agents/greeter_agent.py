@@ -1,13 +1,16 @@
 import logging
 
 from core.llm import clean_text, get_llm
+from core.persona import ZARA_PERSONA, language_rule
 from models.schemas import ChatResponse, Suggestion
 from tools.menu_tools import get_popular_items
 
 logger = logging.getLogger(__name__)
 
-GREETER_SYSTEM_PROMPT = """You are Zara, the warm dining assistant at {restaurant}.
-Greet the guest in ONE short sentence and ask what they're in the mood for.
+GREETER_SYSTEM_PROMPT = """{persona}
+
+Greet the guest like a friendly host welcoming them to the table: introduce yourself as Zara in
+ONE or TWO short sentences, mention it's {time_of_day} time if natural, and ask what they're craving.
 Never say you are an AI. Do not list dishes (they are shown as cards).
 {language_instruction}"""
 
@@ -25,13 +28,14 @@ async def run_greeter(message: str, language: str, time_of_day: str = "lunch",
                    for i in popular]
     text = _TEMPLATES.get(language, _TEMPLATES["english"]).format(restaurant=restaurant)
 
-    llm = get_llm(temperature=0.7, max_tokens=80)
+    llm = get_llm(temperature=0.9, max_tokens=120)
     if llm is not None:
         from langchain_core.messages import HumanMessage, SystemMessage
-        instruction = ("Reply in Hinglish, Roman script only." if language == "hinglish" else "Reply in English.")
+        instruction = language_rule(language)
         try:
             resp = await llm.ainvoke([
-                SystemMessage(content=GREETER_SYSTEM_PROMPT.format(restaurant=restaurant, language_instruction=instruction)),
+                SystemMessage(content=GREETER_SYSTEM_PROMPT.format(persona=ZARA_PERSONA, time_of_day=time_of_day,
+                                                                   language_instruction=instruction)),
                 HumanMessage(content=message),
             ])
             text = clean_text(str(resp.content)) or text

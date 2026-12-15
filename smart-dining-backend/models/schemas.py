@@ -10,6 +10,7 @@ class ChatRequest(BaseModel):
     preferences: dict = {}
     cartSummary: Union[dict, list] = {}
     timeOfDay: str = "lunch"
+    language: Optional[str] = Field(None, max_length=20)  # guest's picked language; overrides detection
 
 
 class Suggestion(BaseModel):

@@ -12,13 +12,15 @@ import random
 
 from core.llm import get_llm, parse_json_object
 from models.schemas import ChatResponse, Suggestion
+from core.persona import ZARA_PERSONA, friendly_fallback, language_rule
 from tools import menu_tools
 
 logger = logging.getLogger(__name__)
 
-REC_SYSTEM_PROMPT = """You are Zara, the friendly dining assistant at {restaurant}.
+REC_SYSTEM_PROMPT = """{persona}
+
 Pick the 3 best dishes for the guest from CANDIDATES and reply as a JSON object:
-{{"message": "1-2 short, warm sentences", "suggestions": [{{"itemId": "<id from CANDIDATES>", "reason": "max 6 words"}}]}}
+{{"message": "1-2 short, warm, personal sentences that react to what the guest asked", "suggestions": [{{"itemId": "<id from CANDIDATES>", "reason": "max 6 words, appetising"}}]}}
 
 Rules:
 - Use ONLY itemIds from CANDIDATES. Never mention dishes that are not in CANDIDATES.
@@ -111,9 +113,9 @@ def get_candidates(message: str, time_of_day: str, preferences: dict, cart_ids: 
 
 def _fallback_message(language: str, has_items: bool) -> str:
     if not has_items:
-        return ("Hmm, nothing on the menu matches all of that. Want me to relax a filter?"
-                if language != "hinglish" else "Hmm, in sab filters ke saath kuch nahi mila. Thoda relax karein?")
-    return "Here are a few guest favourites you'll love:" if language != "hinglish" else "Yeh kuch favourites try karo:"
+        return ("Hmm, nothing on the menu ticks all of those boxes. Shall I loosen one filter and show you the closest matches?"
+                if language != "hinglish" else "Hmm, in sab filters ke saath kuch nahi mila. Thoda relax karke dikhaun?")
+    return friendly_fallback(language)
 
 
 async def run_recommendation(message: str, time_of_day: str, preferences: dict, cart_summary: list,
@@ -129,7 +131,7 @@ async def run_recommendation(message: str, time_of_day: str, preferences: dict, 
         top = sorted(candidates[:6], key=lambda i: -i.popularScore)[:3]
         return ChatResponse(
             message=_fallback_message(language_detected, True),
-            suggestions=[Suggestion(itemId=i.id, name=i.name, price=i.price, reason="Guest favourite", imageUrl=i.imageUrl) for i in top],
+            suggestions=[Suggestion(itemId=i.id, name=i.name, price=i.price, reason=random.choice(["Guest favourite", "Loved by regulars", "Always a hit"]), imageUrl=i.imageUrl) for i in top],
             agentUsed="recommendation_agent",
         )
 
@@ -147,7 +149,8 @@ async def run_recommendation(message: str, time_of_day: str, preferences: dict, 
                              "description": i.description[:120], "tags": i.tags} for i in candidates], ensure_ascii=False)
     prompt = REC_SYSTEM_PROMPT.format(
         restaurant=restaurant,
-        language_instruction=_LANG.get(language_detected, "Reply in casual English."),
+        persona=ZARA_PERSONA,
+        language_instruction=language_rule(language_detected) + " Write reasons in the same language; keep dish names as given.",
         preferences=json.dumps({k: v for k, v in preferences.items() if v}),
         time_of_day=time_of_day,
         weather=weather,

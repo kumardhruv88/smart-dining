@@ -99,6 +99,9 @@ export async function GET(
     upstreamUrl.searchParams.set("sessionId", sessionId);
     upstreamUrl.searchParams.set("tableId", session.tableId);
     upstreamUrl.searchParams.set("timeOfDay", getTimeOfDay());
+    // Guest-picked reply language (validated server-side too)
+    const language = (searchParams.get("lang") || "").toLowerCase().replace(/[^a-z-]/g, "").slice(0, 20);
+    if (language) upstreamUrl.searchParams.set("language", language);
     upstreamUrl.searchParams.set("cartSummary", JSON.stringify(cartSummary));
     upstreamUrl.searchParams.set(
       "preferences",

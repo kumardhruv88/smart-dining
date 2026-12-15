@@ -107,6 +107,7 @@ async def stream_chat(
     timeOfDay: str = Query("lunch"),
     cartSummary: str = Query("[]"),
     preferences: str = Query("{}"),
+    language: str = Query("", max_length=20),
 ):
     """
     SSE protocol (unchanged for the frontend):
@@ -125,7 +126,8 @@ async def stream_chat(
         prefs = {}
 
     req = ChatRequest(message=message, sessionId=sessionId, tableId=tableId,
-                      timeOfDay=timeOfDay, cartSummary=cart, preferences=prefs)
+                      timeOfDay=timeOfDay, cartSummary=cart, preferences=prefs,
+                      language=language or None)
 
     async def events():
         try:

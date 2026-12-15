@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, Outfit, Playfair_Display } from "next/font/google";
+import { Inter, Outfit, Playfair_Display, Plus_Jakarta_Sans, Fraunces } from "next/font/google";
 import "./globals.css";
 import { QueryProvider } from "@/providers/QueryProvider";
 
@@ -23,6 +23,21 @@ const playfair = Playfair_Display({
   variable: "--font-playfair",
   display: "swap",
   weight: ["400", "600", "700", "800", "900"],
+});
+
+// Zara chat panel: crisp humanist sans for text, soft serif for headings
+const jakarta = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  variable: "--font-jakarta",
+  display: "swap",
+  weight: ["400", "500", "600", "700"],
+});
+
+const fraunces = Fraunces({
+  subsets: ["latin"],
+  variable: "--font-fraunces",
+  display: "swap",
+  weight: ["500", "600"],
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -84,7 +99,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className={`${inter.variable} ${outfit.variable} ${playfair.variable} antialiased`}>
+      <body className={`${inter.variable} ${outfit.variable} ${playfair.variable} ${jakarta.variable} ${fraunces.variable} antialiased`}>
         <QueryProvider>
           {children}
           <ToastProvider />

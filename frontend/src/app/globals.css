@@ -335,29 +335,37 @@
   --z-line: #E7E5E4;
   --z-bg: #FAFAF9;
   --z-veg: #0F8A43;
+  --z-serif: var(--font-fraunces), "Fraunces", Georgia, serif;
   position: fixed; inset: 0; z-index: 110;
-  font-family: var(--font-inter), "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  font-weight: 400; color: var(--z-ink);
+  font-family: var(--font-jakarta), "Plus Jakarta Sans", "Nirmala UI", "Noto Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-weight: 400; color: var(--z-ink); font-feature-settings: "ss01", "cv11";
   -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility; letter-spacing: -0.003em;
 }
 .zara-root button, .zara-root textarea { font-family: inherit; letter-spacing: inherit; }
-.zara-backdrop { position: absolute; inset: 0; background: rgba(15, 15, 18, .38); animation: zaraFade .18s ease-out; }
+/* Compact floating window (bottom-right) instead of a full-height sheet */
+.zara-root { pointer-events: none; }
+.zara-backdrop { position: absolute; inset: 0; background: rgba(15, 15, 18, .12); animation: zaraFade .18s ease-out; pointer-events: auto; }
 .zara-panel {
-  position: absolute; top: 0; right: 0; bottom: 0; width: min(420px, 100vw);
-  display: flex; flex-direction: column; background: var(--z-bg);
-  border-left: 1px solid var(--z-line); box-shadow: -8px 0 32px rgba(0,0,0,.12);
-  animation: zaraSlideIn .24s cubic-bezier(.2,.8,.2,1);
+  pointer-events: auto;
+  position: absolute; right: 20px; bottom: 20px;
+  width: min(390px, calc(100vw - 32px)); height: min(600px, calc(100dvh - 110px));
+  display: flex; flex-direction: column; overflow: hidden; background: var(--z-bg);
+  border: 1px solid var(--z-line); border-radius: 16px;
+  box-shadow: 0 24px 60px -12px rgba(0,0,0,.28), 0 4px 14px rgba(0,0,0,.06);
+  transform-origin: bottom right;
+  animation: zaraPop .22s cubic-bezier(.2,.8,.2,1);
 }
 @media (max-width: 640px) {
-  .zara-panel { top: auto; left: 0; width: 100vw; height: 92dvh; border-left: 0;
-    border-radius: 14px 14px 0 0; animation: zaraSlideUp .24s cubic-bezier(.2,.8,.2,1); }
+  .zara-backdrop { background: rgba(15, 15, 18, .3); }
+  .zara-panel { right: 0; left: 0; bottom: 0; width: 100vw; height: min(72dvh, 600px); border-width: 1px 0 0;
+    border-radius: 16px 16px 0 0; animation: zaraSlideUp .24s cubic-bezier(.2,.8,.2,1); }
 }
 
 /* Header */
 .zara-header { display: flex; align-items: center; justify-content: space-between;
-  padding: 14px 18px; background: #fff; border-bottom: 1px solid var(--z-line); flex-shrink: 0; }
-.zara-header__name { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+  padding: 12px 16px; background: #fff; border-bottom: 1px solid var(--z-line); flex-shrink: 0; }
+.zara-header__name { font-family: var(--z-serif); font-size: 19px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.1; }
 .zara-header__status { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--z-ink-3); margin-top: 2px; }
 .zara-online { width: 6px; height: 6px; border-radius: 50%; background: #16A34A; }
 .zara-header__actions { display: flex; gap: 4px; }
@@ -366,20 +374,22 @@
 .zara-text-btn:hover { background: #F4F4F5; color: var(--z-ink); }
 
 /* Language bar */
-.zara-langbar { display: flex; gap: 2px; padding: 8px 14px; background: #fff; border-bottom: 1px solid var(--z-line); flex-shrink: 0; }
-.zara-lang { flex: 1; border: 0; background: transparent; cursor: pointer; padding: 7px 0; border-radius: 6px;
+.zara-langbar { display: flex; align-items: center; gap: 4px; padding: 7px 12px; background: #fff; border-bottom: 1px solid var(--z-line);
+  flex-shrink: 0; overflow-x: auto; white-space: nowrap; }
+.zara-langbar__label { font-size: 11px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; color: var(--z-ink-3); margin-right: 4px; flex-shrink: 0; }
+.zara-lang { flex-shrink: 0; border: 1px solid var(--z-line); background: #fff; cursor: pointer; padding: 4px 10px; border-radius: 999px;
   font-size: 12.5px; font-weight: 500; color: var(--z-ink-3); transition: background .12s, color .12s; }
 .zara-lang:hover { color: var(--z-ink); }
-.zara-lang--active { background: var(--z-ink); color: #fff; }
+.zara-lang--active { background: var(--z-ink); border-color: var(--z-ink); color: #fff; }
 .zara-lang--active:hover { color: #fff; }
 
 /* Scroll area */
-.zara-scroll { flex: 1; overflow-y: auto; padding: 18px 16px 12px; display: flex; flex-direction: column; gap: 14px; }
+.zara-scroll { flex: 1; overflow-y: auto; padding: 14px 14px 10px; display: flex; flex-direction: column; gap: 14px; }
 .zara-scroll::-webkit-scrollbar-thumb { background: #DCDCDC; }
 
 /* Welcome */
 .zara-welcome { display: flex; flex-direction: column; gap: 10px; animation: zaraRise .3s ease-out; }
-.zara-welcome__title { font-size: 19px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.3; margin: 0; color: var(--z-ink); }
+.zara-welcome__title { font-family: var(--z-serif); font-size: 22px; font-weight: 500; letter-spacing: -0.015em; line-height: 1.25; margin: 0; color: var(--z-ink); }
 .zara-welcome__sub { font-size: 13px; line-height: 1.55; color: var(--z-ink-2); margin: 0 0 4px; }
 .zara-starters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .zara-starter { text-align: left; display: flex; flex-direction: column; gap: 3px; cursor: pointer;
@@ -400,7 +410,7 @@
 .zara-col { display: flex; flex-direction: column; min-width: 0; max-width: 88%; }
 .zara-row--user .zara-col { align-items: flex-end; max-width: 80%; }
 .zara-sender { font-size: 11.5px; font-weight: 500; color: var(--z-ink-3); margin: 0 2px 4px; }
-.zara-bubble { padding: 10px 13px; font-size: 14px; line-height: 1.55; word-wrap: break-word; }
+.zara-bubble { padding: 10px 13px; font-size: 14px; line-height: 1.6; word-wrap: break-word; }
 .zara-bubble--bot { background: #fff; border: 1px solid var(--z-line); border-radius: 4px 12px 12px 12px; color: var(--z-ink); }
 .zara-bubble--user { background: var(--z-ink); color: #FAFAFA; border-radius: 12px 4px 12px 12px; }
 .zara-bubble--error { border-color: #F5C2B5; background: #FFF8F6; }
@@ -471,6 +481,7 @@
 .zara-disclaimer { text-align: center; font-size: 10.5px; color: var(--z-ink-3); padding: 2px 0 10px; }
 
 @keyframes zaraFade { from { opacity: 0 } to { opacity: 1 } }
+@keyframes zaraPop { from { transform: translateY(12px) scale(.97); opacity: 0 } to { transform: none; opacity: 1 } }
 @keyframes zaraSlideIn { from { transform: translateX(20px); opacity: 0 } to { transform: none; opacity: 1 } }
 @keyframes zaraSlideUp { from { transform: translateY(28px); opacity: 0 } to { transform: none; opacity: 1 } }
 @keyframes zaraRise { from { transform: translateY(4px); opacity: 0 } to { transform: none; opacity: 1 } }

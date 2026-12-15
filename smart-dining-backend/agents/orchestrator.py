@@ -19,11 +19,14 @@ Orchestrator — the single conversational pipeline used by /chat and /stream.
       ▼
   ChatResponse
 
-Transactional steps (cart, checkout, OTP, order) use deterministic templates —
-the LLM is reserved for open-ended language (NLU, recommendations, greeting).
+Transactional steps (cart, checkout, OTP, order) decide the *facts*
+deterministically; a persona layer (core/persona.humanize) then rewrites the
+wording warmly in the guest's chosen language, and falls back to the template
+if any fact (dish, quantity, amount, phone, order code) would be lost.
 """
 import asyncio
 import logging
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -36,7 +39,8 @@ from agents.order_validation_agent import run_order_validation
 from agents.recommendation_agent import run_recommendation
 from agents.sentiment_agent import monitor_sentiment
 from agents.upsell_agent import check_upsell_triggers
-from config import RESTAURANT_NAME
+from config import HUMANIZE_REPLIES, RESTAURANT_NAME
+from core.persona import PLACEHOLDER, TEMPLATE_LANGUAGES, humanize, normalize_language
 from guardrails.input_guard import check_input, mask_phone, redact
 from guardrails.output_guard import guard_output
 from memory.session_memory import SessionMemory, format_history
@@ -107,6 +111,53 @@ STATUS_LABELS = {
 def t(key: str, lang: str, **kw) -> str:
     variants = COPY[key]
     return variants.get(lang, variants["english"]).format(**kw)
+
+
+# Agents whose replies come from fixed templates and benefit from the persona rewrite
+TEMPLATE_AGENTS = {"cart_agent", "checkout_agent", "order_agent", "service_agent", "upsell_agent"}
+_DETAIL_LINE = re.compile(r"^\s*(•|-\s|subtotal|total|estimated)", re.I)
+_FACT_PATTERNS = [
+    re.compile(r"#[A-Z0-9]{4,}"),            # order codes
+    re.compile(r"\b\d*\*{2,}\d+\b"),          # masked phone
+    re.compile(r"₹\s?\d[\d,]*"),             # amounts
+    re.compile(r"\b\d+\b"),                  # quantities, minutes, table numbers
+]
+
+
+def _extract_facts(text: str) -> list[str]:
+    facts: list[str] = []
+    for pat in _FACT_PATTERNS:
+        for m in pat.findall(text):
+            if m not in facts and not any(m in f for f in facts):
+                facts.append(m)
+    lowered = text.lower()
+    for item in menu_tools.MENU_CACHE:
+        if item.name.lower() in lowered and item.name not in facts:
+            facts.append(item.name)
+    return facts
+
+
+async def humanize_response(ctx: "TurnContext", response: ChatResponse) -> ChatResponse:
+    """Rewrite a template reply in Zara's voice without changing any fact."""
+    text = response.message or ""
+    lines = text.split("\n")
+    detail_idx = [i for i, ln in enumerate(lines) if _DETAIL_LINE.match(ln)]
+    block = ""
+    template = text
+    if detail_idx:
+        first, last = detail_idx[0], detail_idx[-1]
+        if last - first + 1 != len(detail_idx):
+            return response  # non-contiguous details: keep the safe template
+        block = "\n".join(lines[first:last + 1])
+        # drop a lone lead-in line ("Here's your order:") — the LLM writes its own
+        before = lines[:first]
+        if before and before[-1].rstrip().endswith(":") and len(before[-1]) < 40:
+            before = before[:-1]
+        template = "\n".join(before + [PLACEHOLDER] + lines[last + 1:]).strip()
+    facts = _extract_facts(template.replace(PLACEHOLDER, ""))
+    situation = f"{response.agentUsed.replace('_', ' ')} handled intent {ctx.nlu.intent}"
+    response.message = await humanize(template, ctx.lang, situation, facts, guest_message=ctx.text[:200], block=block)
+    return response
 
 
 def cart_summary_text(items: list) -> str:
@@ -391,8 +442,10 @@ async def run_orchestrator(req: ChatRequest) -> ChatResponse:
     prefs = {**(req.preferences or {}), **mem.get("preferences", {}), **nlu.preferences}
     if prefs.get("non_veg") and nlu.preferences.get("non_veg"):
         prefs.pop("veg_only", None)  # explicit ask this turn beats stored preference
+    # The guest's explicit language choice (UI picker) beats auto-detection
+    lang = normalize_language(req.language) or nlu.language_detected
     ctx = TurnContext(req=req, text=guard.text, trace_id=trace_id, nlu=nlu, cart=cart, cart_total=cart_total,
-                      prefs=prefs, mem=mem, history=history, lang=nlu.language_detected, flags=guard.flags)
+                      prefs=prefs, mem=mem, history=history, lang=lang, flags=guard.flags)
 
     sentiment = await monitor_sentiment(req.sessionId, guard.text)
 
@@ -410,12 +463,19 @@ async def run_orchestrator(req: ChatRequest) -> ChatResponse:
         if "Call waiter" not in response.quickReplies:
             response.quickReplies = (response.quickReplies + ["Call waiter"])[:4]
 
+    # [4b] Persona: warm, natural wording for template replies (facts verified)
+    if response.agentUsed in TEMPLATE_AGENTS and (HUMANIZE_REPLIES or ctx.lang not in TEMPLATE_LANGUAGES):
+        try:
+            response = await humanize_response(ctx, response)
+        except Exception as e:
+            logger.info(f"[{trace_id}] humanize skipped: {e!r}")
+
     # [5] Output guardrails
     response = guard_output(response, prefs, ctx.cart_ids, ctx.flags)
     response.traceId = trace_id
 
     # [6] Memory
-    _spawn(update_context(req.sessionId, nlu.preferences, nlu.language_detected, nlu.entities, guard.text))
+    _spawn(update_context(req.sessionId, nlu.preferences, lang, nlu.entities, guard.text))
     await SessionMemory.append_exchange(req.sessionId, "user", guard.text)
     await SessionMemory.append_exchange(req.sessionId, "assistant", response.message)
 

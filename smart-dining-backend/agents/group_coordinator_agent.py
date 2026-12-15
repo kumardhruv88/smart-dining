@@ -3,6 +3,7 @@ import json
 import logging
 import math
 
+from core.persona import language_rule
 from core.llm import get_llm, parse_json_object
 from models.schemas import ChatResponse, Suggestion
 from tools import menu_tools
@@ -68,7 +69,7 @@ async def run_group_coordinator(message: str, cart_summary: list, group_size: in
     from langchain_core.messages import HumanMessage, SystemMessage
     prompt = GROUP_PROMPT.format(
         restaurant=restaurant, group_size=group_size,
-        language_instruction="Reply in Hinglish (Roman script)." if language == "hinglish" else "Reply in English.",
+        language_instruction=language_rule(language),
         candidates=json.dumps([{"id": i.id, "name": i.name, "category": i.category, "veg": i.is_veg} for i in pool]),
     )
     try:
