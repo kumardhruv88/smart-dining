@@ -205,6 +205,18 @@ async def upsell_endpoint(req: UpsellCheckReq):
     return {"suggestion": suggestion}
 
 
+@app.get("/diagnostics/llm")
+async def llm_diagnostics(x_internal_key: str = Header(default="")):
+    """Lists Groq models this key can use and test-calls each configured model."""
+    if INTERNAL_API_KEY and not secrets.compare_digest(x_internal_key, INTERNAL_API_KEY):
+        raise HTTPException(403, "forbidden")
+    from config import GROQ_FALLBACK_MODEL, NLU_MODEL
+    from core.llm import probe_models
+    report = await probe_models([GROQ_MODEL, NLU_MODEL, GROQ_FALLBACK_MODEL])
+    report["configured"] = {"GROQ_MODEL": GROQ_MODEL, "NLU_MODEL": NLU_MODEL, "GROQ_FALLBACK_MODEL": GROQ_FALLBACK_MODEL}
+    return report
+
+
 @app.post("/admin/reload-menu")
 async def reload_menu(x_internal_key: str = Header(default="")):
     if not INTERNAL_API_KEY or not secrets.compare_digest(x_internal_key, INTERNAL_API_KEY):

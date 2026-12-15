@@ -61,32 +61,46 @@ def _spawn(coro) -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 COPY = {
-    "added": {"english": "Added {qty}× {name} to your cart ✅", "hinglish": "{qty}× {name} cart mein add kar diya ✅"},
-    "already": {"english": "{name} is already in your cart — I've bumped it to {qty}.", "hinglish": "{name} pehle se cart mein hai — quantity {qty} kar di."},
-    "not_found": {"english": "I couldn't find \"{name}\" on our menu. Did you mean one of these?", "hinglish": "\"{name}\" menu mein nahi mila. Inme se koi chahiye?"},
-    "add_failed": {"english": "I couldn't add {name} right now — please tap ＋ on the menu card instead.", "hinglish": "{name} abhi add nahi ho paya — menu card pe ＋ dabao."},
-    "removed": {"english": "Removed {name} from your cart.", "hinglish": "{name} cart se hata diya."},
-    "not_in_cart": {"english": "{name} isn't in your cart.", "hinglish": "{name} cart mein nahi hai."},
-    "cart_empty": {"english": "Your cart is empty. Want some suggestions?", "hinglish": "Cart abhi khaali hai. Kuch suggest karun?"},
-    "cart_view": {"english": "Here's your cart:\n{summary}", "hinglish": "Aapka cart:\n{summary}"},
+    "added": {"english": "Added {qty} x {name} to your cart.", "hinglish": "{qty} x {name} cart mein add kar diya.",
+              "telugu-english": "{qty} x {name} cart lo add chesanu."},
+    "already": {"english": "{name} is already in your cart, so I've updated it to {qty}.", "hinglish": "{name} pehle se cart mein hai, quantity {qty} kar di.",
+                "telugu-english": "{name} already cart lo undi, quantity {qty} chesanu."},
+    "not_found": {"english": "I couldn't find \"{name}\" on our menu. Did you mean one of these?", "hinglish": "\"{name}\" menu mein nahi mila. Inme se koi chahiye?",
+                  "telugu-english": "\"{name}\" menu lo dorakaledu. Ivi emaina kavala?"},
+    "add_failed": {"english": "I couldn't add {name} right now. Please use the Add button on the menu.", "hinglish": "{name} abhi add nahi ho paya. Menu pe Add button use karo.",
+                   "telugu-english": "{name} ippudu add avvaledu. Menu lo Add button vaadandi."},
+    "removed": {"english": "Removed {name} from your cart.", "hinglish": "{name} cart se hata diya.", "telugu-english": "{name} cart nunchi teesesanu."},
+    "not_in_cart": {"english": "{name} isn't in your cart.", "hinglish": "{name} cart mein nahi hai.", "telugu-english": "{name} cart lo ledu."},
+    "cart_empty": {"english": "Your cart is empty. Would you like some suggestions?", "hinglish": "Cart abhi khaali hai. Kuch suggest karun?",
+                   "telugu-english": "Cart khaali ga undi. Emaina suggest cheyyana?"},
+    "cart_view": {"english": "Here's your cart:\n{summary}", "hinglish": "Aapka cart:\n{summary}", "telugu-english": "Mee cart:\n{summary}"},
     "ask_phone": {"english": "Here's your order:\n{summary}\n\nShare your 10-digit mobile number and I'll send an OTP to confirm.",
-                  "hinglish": "Aapka order:\n{summary}\n\nConfirm karne ke liye apna 10-digit mobile number bhejo, OTP aayega."},
-    "otp_sent": {"english": "OTP sent to {phone} 📲 — type the code here to place your order.", "hinglish": "{phone} pe OTP bhej diya 📲 — code yahan type karo."},
-    "otp_failed": {"english": "I couldn't send an OTP: {reason}", "hinglish": "OTP nahi bhej paaye: {reason}"},
-    "need_phone": {"english": "Please share your mobile number first so I can send you an OTP.", "hinglish": "Pehle apna mobile number bhejo, phir OTP aayega."},
-    "order_ok": {"english": "🎉 Order #{short} confirmed! Estimated time: ~{wait} min. Taking you to your order summary…",
-                 "hinglish": "🎉 Order #{short} confirm ho gaya! Lagbhag {wait} min. Order summary khol rahi hoon…"},
-    "traditional": {"english": "Looks like you're checking out from the menu — please finish there 🙂", "hinglish": "Aap menu se checkout kar rahe ho — wahi complete karo 🙂"},
-    "waiter": {"english": "Done! I've let the staff know — someone will be at table {table} shortly 🙋", "hinglish": "Staff ko bata diya — table {table} pe koi abhi aa raha hai 🙋"},
-    "bill": {"english": "I've asked the staff to bring the bill to table {table} 🧾", "hinglish": "Table {table} pe bill bhej rahe hain 🧾"},
-    "no_order": {"english": "You haven't placed an order yet. Want me to help you pick something?", "hinglish": "Abhi tak order nahi hua. Kuch suggest karun?"},
-    "status": {"english": "Your order #{short} is {status}. {eta}", "hinglish": "Aapka order #{short} {status} hai. {eta}"},
-    "frustrated": {"english": "Sorry about that! Let's keep it simple — ", "hinglish": "Sorry yaar! Simple rakhte hain — "},
+                  "hinglish": "Aapka order:\n{summary}\n\nConfirm karne ke liye apna 10-digit mobile number bhejo, OTP aayega.",
+                  "telugu-english": "Mee order:\n{summary}\n\nConfirm cheyyadaniki mee 10-digit mobile number ivvandi, OTP vastundi."},
+    "otp_sent": {"english": "OTP sent to {phone}. Type the code here to place your order.", "hinglish": "{phone} pe OTP bhej diya. Code yahan type karo.",
+                 "telugu-english": "{phone} ki OTP pampanu. Code ikkada type cheyyandi."},
+    "otp_failed": {"english": "I couldn't send an OTP: {reason}", "hinglish": "OTP nahi bhej paaye: {reason}", "telugu-english": "OTP pampalekapoyanu: {reason}"},
+    "need_phone": {"english": "Please share your mobile number first so I can send you an OTP.", "hinglish": "Pehle apna mobile number bhejo, phir OTP aayega.",
+                   "telugu-english": "Mundu mee mobile number ivvandi, taruvata OTP vastundi."},
+    "order_ok": {"english": "Order #{short} confirmed. Estimated time: about {wait} min. Opening your order summary.",
+                 "hinglish": "Order #{short} confirm ho gaya. Lagbhag {wait} min. Order summary khol rahi hoon.",
+                 "telugu-english": "Order #{short} confirm ayyindi. Sumaru {wait} min. Order summary open chestunnanu."},
+    "traditional": {"english": "You're checking out from the menu. Please finish there.", "hinglish": "Aap menu se checkout kar rahe ho, wahi complete karo.",
+                    "telugu-english": "Meeru menu nunchi checkout chestunnaru, akkade complete cheyyandi."},
+    "waiter": {"english": "I've informed the staff. Someone will be at table {table} shortly.", "hinglish": "Staff ko bata diya. Table {table} pe koi abhi aa raha hai.",
+               "telugu-english": "Staff ki cheppanu. Table {table} ki twaralo vastaru."},
+    "bill": {"english": "I've asked the staff to bring the bill to table {table}.", "hinglish": "Table {table} pe bill bhej rahe hain.",
+             "telugu-english": "Table {table} ki bill tisukostaru."},
+    "no_order": {"english": "You haven't placed an order yet. Shall I help you choose?", "hinglish": "Abhi tak order nahi hua. Kuch suggest karun?",
+                 "telugu-english": "Inka order cheyyaledu. Emaina suggest cheyyana?"},
+    "status": {"english": "Your order #{short} is {status}. {eta}", "hinglish": "Aapka order #{short} {status} hai. {eta}",
+               "telugu-english": "Mee order #{short} {status}. {eta}"},
+    "frustrated": {"english": "Sorry about that. Let's keep it simple: ", "hinglish": "Sorry. Simple rakhte hain: ", "telugu-english": "Sorry. Simple ga chuddam: "},
 }
 
 STATUS_LABELS = {
-    "PENDING": "received by the kitchen", "CONFIRMED": "confirmed", "PREPARING": "being prepared 👨‍🍳",
-    "READY": "ready and on its way 🛎️", "DELIVERED": "served — enjoy your meal!",
+    "PENDING": "received by the kitchen", "CONFIRMED": "confirmed", "PREPARING": "being prepared",
+    "READY": "ready and on its way", "DELIVERED": "served. Enjoy your meal!",
 }
 
 
@@ -161,7 +175,7 @@ async def handle_recommend(ctx: TurnContext) -> ChatResponse:
     if resp.suggestions:
         await SessionMemory.update(ctx.req.sessionId, "last_suggested", [s.itemId for s in resp.suggestions])
     if not resp.quickReplies:
-        resp.quickReplies = ["Something lighter", "Make it spicy 🌶️", "What goes with this?"]
+        resp.quickReplies = ["Something lighter", "Make it spicy", "What goes with this?"]
     return resp
 
 
@@ -214,7 +228,7 @@ async def handle_add_item(ctx: TurnContext) -> ChatResponse:
                                       reason="Pairs well", imageUrl=upsell.get("imageUrl", "")))
         await SessionMemory.update(sid, "upsell_offered", list(declined | {upsell["itemId"]}))
     return ChatResponse(message=msg, suggestions=suggestions, action="cart_updated", agentUsed="cart_agent",
-                        quickReplies=["Place order ✅", "Add something else", "Show my cart 🛒"])
+                        quickReplies=["Place order", "Add something else", "Show my cart"])
 
 
 async def handle_remove_item(ctx: TurnContext) -> ChatResponse:
@@ -234,9 +248,9 @@ async def handle_view_cart(ctx: TurnContext) -> ChatResponse:
     items = normalize_cart_items(await get_cart(ctx.req.sessionId)) or ctx.cart
     if not items:
         return ChatResponse(message=t("cart_empty", ctx.lang), agentUsed="cart_agent",
-                            quickReplies=["Show bestsellers ⭐", "Veg options 🥗"])
+                            quickReplies=["Show bestsellers", "Veg options"])
     return ChatResponse(message=t("cart_view", ctx.lang, summary=cart_summary_text(items)), agentUsed="cart_agent",
-                        quickReplies=["Place order ✅", "What goes with this?"])
+                        quickReplies=["Place order", "What goes with this?"])
 
 
 async def handle_upsell(ctx: TurnContext) -> ChatResponse:
@@ -273,7 +287,7 @@ async def handle_checkout(ctx: TurnContext) -> ChatResponse:
     validation = await run_order_validation(ctx.cart, sid)
     if not validation["valid"]:
         return ChatResponse(message="Before we place it:\n" + "\n".join(f"• {i}" for i in validation["issues"]),
-                            agentUsed="checkout_agent", quickReplies=["Show bestsellers ⭐"])
+                            agentUsed="checkout_agent", quickReplies=["Show bestsellers"])
 
     summary = cart_summary_text(validation["items"])
     summary += f"\nEstimated prep time: ~{validation['estimated_wait_minutes']} min"
@@ -322,7 +336,7 @@ async def handle_order_status(ctx: TurnContext) -> ChatResponse:
     status = (order or {}).get("status", "PENDING")
     eta = "" if status in ("READY", "DELIVERED") else "It usually takes about 20 minutes from ordering."
     return ChatResponse(message=t("status", ctx.lang, short=order_id[:8].upper(), status=STATUS_LABELS.get(status, status.lower()), eta=eta),
-                        agentUsed="order_agent", quickReplies=["Call waiter 🙋", "Add a dessert 🍨"])
+                        agentUsed="order_agent", quickReplies=["Call waiter", "Add a dessert"])
 
 
 async def handle_call_waiter(ctx: TurnContext) -> ChatResponse:
@@ -362,7 +376,7 @@ async def run_orchestrator(req: ChatRequest) -> ChatResponse:
     if not guard.allowed:
         logger.warning(f"[{trace_id}] input blocked: {guard.category} | {redact(guard.text)[:120]}")
         return ChatResponse(message=guard.reply, agentUsed=f"guardrail:{guard.category}", traceId=trace_id,
-                            quickReplies=["Show bestsellers ⭐", "Veg options 🥗"])
+                            quickReplies=["Show bestsellers", "Veg options"])
 
     if not menu_tools.MENU_CACHE:
         await menu_tools.load_menu()
@@ -389,12 +403,12 @@ async def run_orchestrator(req: ChatRequest) -> ChatResponse:
     except Exception as e:
         logger.exception(f"[{trace_id}] handler {nlu.intent} crashed: {e!r}")
         response = ChatResponse(message="Sorry, something went wrong on my side. You can keep ordering from the menu while I recover.",
-                                agentUsed="orchestrator:error", quickReplies=["Show bestsellers ⭐"])
+                                agentUsed="orchestrator:error", quickReplies=["Show bestsellers"])
 
     if (sentiment == "frustrated" or mem.get("should_rephrase")) and nlu.intent in ("RECOMMEND", "FALLBACK"):
         response.message = t("frustrated", ctx.lang) + response.message[:1].lower() + response.message[1:]
-        if "Call waiter 🙋" not in response.quickReplies:
-            response.quickReplies = (response.quickReplies + ["Call waiter 🙋"])[:4]
+        if "Call waiter" not in response.quickReplies:
+            response.quickReplies = (response.quickReplies + ["Call waiter"])[:4]
 
     # [5] Output guardrails
     response = guard_output(response, prefs, ctx.cart_ids, ctx.flags)

@@ -1,5 +1,4 @@
 import React, { useState } from 'react'
-import { Check, Plus, Star } from 'lucide-react'
 import { resolveFoodImage, SAFE_FOOD_IMAGE } from '@/lib/food-image'
 
 const FALLBACK_IMG = SAFE_FOOD_IMAGE
@@ -66,7 +65,7 @@ export function SuggestionCard(props: SuggestionCardProps) {
         <img src={resolveFoodImage(name, '', imageUrl, 400)} alt={name} loading="lazy"
              onError={(e) => { (e.currentTarget as HTMLImageElement).src = FALLBACK_IMG }} />
         {bestseller && (
-          <span className="zara-card__badge"><Star size={10} fill="currentColor" /> Bestseller</span>
+          <span className="zara-card__badge">Bestseller</span>
         )}
       </div>
 
@@ -85,7 +84,7 @@ export function SuggestionCard(props: SuggestionCardProps) {
             className={`zara-add ${count > 0 ? 'zara-add--done' : ''}`}
             aria-label={`Add ${name} to cart`}
           >
-            {busy ? '…' : count > 0 ? (<><Check size={13} strokeWidth={3} /> {count}</>) : (<>ADD <Plus size={12} strokeWidth={3} /></>)}
+            {busy ? '…' : count > 0 ? `ADDED ${count}` : 'ADD'}
           </button>
         </div>
         {failed && <span className="zara-card__error">Couldn&apos;t add — try again</span>}

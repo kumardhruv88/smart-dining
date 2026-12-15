@@ -13,11 +13,13 @@ def _bool(name: str, default: bool) -> bool:
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
 # Model names are env-driven: if Groq retires a model, change the HF secret —
 # no code change needed. Check current models at https://console.groq.com/docs/models
-GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")          # recommendations / group / greeting
-NLU_MODEL = os.getenv("NLU_MODEL", "llama-3.1-8b-instant")               # intent classification (fast)
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")             # recommendations / group / greeting
+NLU_MODEL = os.getenv("NLU_MODEL", "openai/gpt-oss-20b")                 # intent classification (fast)
 # Used automatically when the primary model errors, times out or is rate-limited.
-GROQ_FALLBACK_MODEL = os.getenv("GROQ_FALLBACK_MODEL", "llama-3.1-8b-instant")
-LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "8"))
+GROQ_FALLBACK_MODEL = os.getenv("GROQ_FALLBACK_MODEL", "openai/gpt-oss-20b")
+# Reasoning models (gpt-oss, qwen3) think before answering; keep it short for chat latency.
+REASONING_EFFORT = os.getenv("REASONING_EFFORT", "low")
+LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "12"))
 LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "0"))  # fallback model is the retry
 # Sentiment uses fast heuristics by default; set true to add an LLM call per message.
 ENABLE_LLM_SENTIMENT = _bool("ENABLE_LLM_SENTIMENT", False)

@@ -3,38 +3,107 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useAppStore } from '@/store'
 import { SuggestionCard, type SuggestionItem } from './SuggestionCard'
-import {
-  ArrowUp, BellRing, ChefHat, Flame, Leaf, Mic, MicOff, Receipt, RotateCcw,
-  ShoppingBag, Sparkles, Timer, Users, X,
-} from 'lucide-react'
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Static content
+// Multilingual content — prompts are written in the chosen language so the
+// assistant (which mirrors the guest's language) answers in it too.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const STARTERS = [
-  { icon: ChefHat, title: "Chef's bestsellers", sub: 'What everyone orders', msg: 'Show me your bestsellers' },
-  { icon: Leaf, title: 'Veg under ₹300', sub: 'Light on the wallet', msg: 'Veg dishes under 300 rupees' },
-  { icon: Flame, title: 'Something spicy', sub: 'Turn up the heat', msg: 'Suggest something spicy' },
-  { icon: Users, title: 'Order for a group', sub: 'Balanced sharing plan', msg: 'We are 4 people, suggest a meal to share' },
+type Lang = 'en' | 'hi' | 'te'
+
+const LANGS: { id: Lang; label: string; voice: string }[] = [
+  { id: 'en', label: 'English', voice: 'en-IN' },
+  { id: 'hi', label: 'Hinglish', voice: 'hi-IN' },
+  { id: 'te', label: 'Telugu', voice: 'te-IN' },
 ]
 
-const SERVICE_ACTIONS = [
-  { icon: BellRing, label: 'Call waiter', msg: 'Please call the waiter' },
-  { icon: Timer, label: 'Track order', msg: 'Where is my order?' },
-  { icon: Receipt, label: 'Ask for bill', msg: 'Can I get the bill?' },
-  { icon: ShoppingBag, label: 'My cart', msg: "What's in my cart?" },
-]
-
-const QUICK_TAPS = [
-  { label: '🌶️ Spicy', msg: 'Show me spicy popular items' },
-  { label: '🥗 Light', msg: 'I want something light' },
-  { label: '🍛 Filling', msg: 'I want a filling main course' },
-  { label: '🍨 Dessert', msg: 'What desserts do you recommend?' },
-  { label: '🥤 Drinks', msg: "What drinks go well with my order?" },
-  { label: '⭐ Bestsellers', msg: 'Show me the bestsellers' },
-  { label: '🌱 Vegan', msg: 'Dairy free and vegan options please' },
-]
+const CONTENT: Record<Lang, {
+  title: string
+  subtitle: string
+  placeholder: string
+  starters: { title: string; sub: string; msg: string }[]
+  services: { label: string; msg: string }[]
+  taps: { label: string; msg: string }[]
+  greet: string
+}> = {
+  en: {
+    title: 'What would you like today?',
+    subtitle: 'Ask for recommendations, add dishes or place your order. Zara understands English, Hinglish and Telugu-English.',
+    placeholder: 'Ask Zara, e.g. "paneer under 300"',
+    starters: [
+      { title: "Chef's bestsellers", sub: 'Most ordered dishes', msg: 'Show me your bestsellers' },
+      { title: 'Veg under ₹300', sub: 'Light on the wallet', msg: 'Veg dishes under 300 rupees' },
+      { title: 'Something spicy', sub: 'Bold, fiery flavours', msg: 'Suggest something spicy' },
+      { title: 'Order for a group', sub: 'Balanced sharing plan', msg: 'We are 4 people, suggest a meal to share' },
+    ],
+    services: [
+      { label: 'Call waiter', msg: 'Please call the waiter' },
+      { label: 'Track order', msg: 'Where is my order?' },
+      { label: 'Request bill', msg: 'Can I get the bill?' },
+      { label: 'View cart', msg: "What's in my cart?" },
+    ],
+    taps: [
+      { label: 'Spicy', msg: 'Show me spicy popular items' },
+      { label: 'Light', msg: 'I want something light' },
+      { label: 'Filling', msg: 'I want a filling main course' },
+      { label: 'Desserts', msg: 'What desserts do you recommend?' },
+      { label: 'Drinks', msg: 'What drinks go well with my order?' },
+      { label: 'Vegan', msg: 'Dairy free and vegan options please' },
+    ],
+    greet: 'hi',
+  },
+  hi: {
+    title: 'Aaj kya khana pasand karenge?',
+    subtitle: 'Recommendation maango, dish add karo ya order place karo. Hindi, Hinglish ya English, kisi mein bhi likho.',
+    placeholder: 'Zara se poocho, jaise "300 ke andar paneer"',
+    starters: [
+      { title: 'Bestsellers', sub: 'Sabse zyada order hone wale', msg: 'Sabse best kya hai yahan?' },
+      { title: 'Veg ₹300 ke andar', sub: 'Budget friendly', msg: '300 rupaye ke andar veg kuch batao' },
+      { title: 'Kuch teekha', sub: 'Spicy aur chatpata', msg: 'Kuch spicy dikhao' },
+      { title: 'Group ke liye', sub: 'Sharing ka plan', msg: 'Hum 4 log hain, kya order karein?' },
+    ],
+    services: [
+      { label: 'Waiter bulao', msg: 'Waiter bula do' },
+      { label: 'Order status', msg: 'Mera order kab aayega?' },
+      { label: 'Bill chahiye', msg: 'Bill de do' },
+      { label: 'Cart dikhao', msg: 'Cart dikhao' },
+    ],
+    taps: [
+      { label: 'Teekha', msg: 'Kuch teekha batao' },
+      { label: 'Halka', msg: 'Kuch halka khana hai' },
+      { label: 'Pet bhar', msg: 'Kuch filling main course batao' },
+      { label: 'Meetha', msg: 'Kuch meetha chahiye' },
+      { label: 'Drinks', msg: 'Order ke saath kya peena accha rahega?' },
+      { label: 'Bina dairy', msg: 'Dairy free kuch batao' },
+    ],
+    greet: 'namaste',
+  },
+  te: {
+    title: 'Ivala emi tinalani undi?',
+    subtitle: 'Recommendations adagandi, dishes add cheyyandi leda order place cheyyandi. Telugu-English lo kuda matladavachu.',
+    placeholder: 'Zara ni adagandi, e.g. "spicy ga emaina cheppu"',
+    starters: [
+      { title: 'Bestsellers', sub: 'Ekkuva order ayye dishes', msg: 'Ikkada best emi undi cheppu' },
+      { title: 'Veg ₹300 lopu', sub: 'Budget friendly', msg: '300 rupees lopu veg emaina cheppu' },
+      { title: 'Spicy ga', sub: 'Karam ga unde dishes', msg: 'Konchem spicy ga emaina kavali' },
+      { title: 'Group kosam', sub: 'Share cheyyadaniki', msg: 'Memu 4 mandi unnam, emi order cheyyali?' },
+    ],
+    services: [
+      { label: 'Waiter ni pilavandi', msg: 'Please call the waiter' },
+      { label: 'Order status', msg: 'Naa order eppudu vastundi?' },
+      { label: 'Bill kavali', msg: 'Bill ivvandi' },
+      { label: 'Cart chupinchu', msg: "What's in my cart?" },
+    ],
+    taps: [
+      { label: 'Spicy', msg: 'Konchem spicy ga emaina cheppu' },
+      { label: 'Light', msg: 'Light ga emaina kavali' },
+      { label: 'Filling', msg: 'Filling main course cheppu' },
+      { label: 'Sweet', msg: 'Sweet emaina kavali' },
+      { label: 'Drinks', msg: 'Drinks emi bagundi?' },
+    ],
+    greet: 'namaskaram',
+  },
+}
 
 type ChatMsg = {
   id: string
@@ -53,8 +122,7 @@ type ChatMsg = {
 // ─────────────────────────────────────────────────────────────────────────────
 
 function renderInline(text: string, key: string) {
-  const parts = text.split(/(\*\*[^*]+\*\*)/g)
-  return parts.map((p, i) =>
+  return text.split(/(\*\*[^*]+\*\*)/g).map((p, i) =>
     p.startsWith('**') && p.endsWith('**')
       ? <strong key={`${key}-${i}`}>{p.slice(2, -2)}</strong>
       : <React.Fragment key={`${key}-${i}`}>{p}</React.Fragment>
@@ -62,24 +130,18 @@ function renderInline(text: string, key: string) {
 }
 
 function FormattedText({ text }: { text: string }) {
-  const lines = text.split('\n')
   return (
     <>
-      {lines.map((line, i) => {
+      {text.split('\n').map((line, i) => {
         const trimmed = line.trim()
         if (!trimmed) return <div key={i} style={{ height: 6 }} />
         if (/^[•\-*]\s+/.test(trimmed)) {
-          return (
-            <div key={i} className="zara-li">
-              <span className="zara-li__dot" />
-              <span>{renderInline(trimmed.replace(/^[•\-*]\s+/, ''), `l${i}`)}</span>
-            </div>
-          )
+          return <div key={i} className="zara-li">{renderInline(trimmed.replace(/^[•\-*]\s+/, ''), `l${i}`)}</div>
         }
-        if (/^(subtotal|total)\b/i.test(trimmed)) {
+        if (/^(subtotal|total|estimated)\b/i.test(trimmed)) {
           return <div key={i} className="zara-total">{renderInline(trimmed, `t${i}`)}</div>
         }
-        return <p key={i} style={{ margin: 0 }}>{renderInline(line, `p${i}`)}</p>
+        return <p key={i} className="zara-p">{renderInline(line, `p${i}`)}</p>
       })}
     </>
   )
@@ -101,6 +163,7 @@ export function ChatDrawer() {
   } = useAppStore()
   const messages = chatMessages as ChatMsg[]
 
+  const [lang, setLang] = useState<Lang>('en')
   const [input, setInput] = useState('')
   const [isBusy, setIsBusy] = useState(false)
   const [isListening, setIsListening] = useState(false)
@@ -108,8 +171,19 @@ export function ChatDrawer() {
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const recognitionRef = useRef<any>(null)
   const greetedRef = useRef(false)
+  const c = CONTENT[lang]
 
-  // ── Voice input (Web Speech API; Indian English understands Hinglish best) ──
+  // Remember language choice
+  useEffect(() => {
+    const saved = typeof window !== 'undefined' ? localStorage.getItem('zaraLang') : null
+    if (saved === 'en' || saved === 'hi' || saved === 'te') setLang(saved)
+  }, [])
+  const chooseLang = (l: Lang) => {
+    setLang(l)
+    localStorage.setItem('zaraLang', l)
+  }
+
+  // Voice input in the selected language
   useEffect(() => {
     if (typeof window === 'undefined') return
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
@@ -117,7 +191,7 @@ export function ChatDrawer() {
     const rec = new SR()
     rec.continuous = false
     rec.interimResults = false
-    rec.lang = 'en-IN'
+    rec.lang = LANGS.find((l) => l.id === lang)?.voice ?? 'en-IN'
     rec.onstart = () => setIsListening(true)
     rec.onresult = (e: any) => {
       const transcript = e.results[0][0].transcript
@@ -126,14 +200,12 @@ export function ChatDrawer() {
     rec.onerror = () => setIsListening(false)
     rec.onend = () => setIsListening(false)
     recognitionRef.current = rec
-  }, [])
+  }, [lang])
 
-  // ── Autoscroll ──
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' })
   }, [chatMessages, isBusy])
 
-  // ── Esc to close, focus input on open ──
   useEffect(() => {
     if (!isChatOpen) return
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setChatOpen(false) }
@@ -142,7 +214,6 @@ export function ChatDrawer() {
     return () => window.removeEventListener('keydown', onKey)
   }, [isChatOpen, setChatOpen])
 
-  // ── Auto-grow textarea ──
   useEffect(() => {
     const el = inputRef.current
     if (!el) return
@@ -163,7 +234,7 @@ export function ChatDrawer() {
     if (action === 'cart_updated') {
       refreshCart()
     } else if (action.startsWith('call_waiter')) {
-      addToast(action.endsWith('bill') ? 'Bill requested — staff are on the way 🧾' : 'Staff notified — someone is coming 🙋', 'success')
+      addToast(action.endsWith('bill') ? 'Bill requested. Staff are on the way.' : 'Staff notified. Someone is coming to your table.', 'success')
     } else if (action.startsWith('redirect:')) {
       const url = action.slice('redirect:'.length)
       setTimeout(() => { window.location.href = url }, 2200)
@@ -174,7 +245,7 @@ export function ChatDrawer() {
     const message = text.trim()
     if (!message || isBusy) return
     if (!sessionId) {
-      addToast('Still connecting to your table — try again in a second.', 'warning')
+      addToast('Connecting to your table. Please try again in a moment.', 'warning')
       return
     }
 
@@ -249,7 +320,7 @@ export function ChatDrawer() {
     } catch (err) {
       console.error('[Zara] chat failed', err)
       patchChatMessage(zaraId, {
-        text: "I couldn't reach the kitchen brain just now. Tap retry, or keep ordering from the menu.",
+        text: "I couldn't connect just now. Please retry, or continue ordering from the menu.",
         failed: true, retryText: message, pending: false,
       })
     } finally {
@@ -257,13 +328,12 @@ export function ChatDrawer() {
     }
   }, [isBusy, sessionId, addChatMessage, patchChatMessage, addToast, setCart, handleAction])
 
-  // ── Greeting on first open ──
   useEffect(() => {
     if (isChatOpen && sessionId && chatMessages.length === 0 && !greetedRef.current) {
       greetedRef.current = true
-      send('hi', { hidden: true })
+      send(c.greet, { hidden: true })
     }
-  }, [isChatOpen, sessionId, chatMessages.length, send])
+  }, [isChatOpen, sessionId, chatMessages.length, send, c.greet])
 
   const handleAddSuggestion = useCallback(async (item: SuggestionItem) => {
     if (!sessionId) return false
@@ -304,57 +374,58 @@ export function ChatDrawer() {
 
   const visible = messages.filter((m) => !(m.sender === 'Zara' && !m.text && !m.pending))
   const lastZara = [...visible].reverse().find((m) => m.sender !== 'user')
-  const userCount = visible.filter((m) => m.sender === 'user').length
-  const showWelcome = userCount === 0
+  const showWelcome = !visible.some((m) => m.sender === 'user')
 
   return (
     <div className="zara-root" role="dialog" aria-modal="true" aria-label="Chat with Zara">
       <div className="zara-backdrop" onClick={() => setChatOpen(false)} />
 
       <section className="zara-panel">
-        {/* Header */}
         <header className="zara-header">
-          <div className="zara-header__id">
-            <div className="zara-avatar zara-avatar--lg"><Sparkles size={20} /></div>
-            <div>
-              <div className="zara-header__name">Zara</div>
-              <div className="zara-header__status">
-                <span className="zara-online" /> AI dining assistant{tableId ? ` · Table ${tableId}` : ''}
-              </div>
+          <div>
+            <div className="zara-header__name">Zara</div>
+            <div className="zara-header__status">
+              <span className="zara-online" />Dining assistant{tableId ? ` · Table ${tableId}` : ''}
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 6 }}>
-            <button className="zara-icon-btn" onClick={resetChat} title="New conversation" aria-label="New conversation">
-              <RotateCcw size={16} />
-            </button>
-            <button className="zara-icon-btn" onClick={() => setChatOpen(false)} title="Close" aria-label="Close chat">
-              <X size={18} />
-            </button>
+          <div className="zara-header__actions">
+            <button className="zara-text-btn" onClick={resetChat}>New chat</button>
+            <button className="zara-text-btn" onClick={() => setChatOpen(false)}>Close</button>
           </div>
         </header>
 
-        {/* Messages */}
+        <div className="zara-langbar" role="tablist" aria-label="Language">
+          {LANGS.map((l) => (
+            <button
+              key={l.id}
+              role="tab"
+              aria-selected={lang === l.id}
+              className={`zara-lang ${lang === l.id ? 'zara-lang--active' : ''}`}
+              onClick={() => chooseLang(l.id)}
+            >
+              {l.label}
+            </button>
+          ))}
+        </div>
+
         <div ref={scrollRef} className="zara-scroll">
           {showWelcome && (
             <div className="zara-welcome">
-              <div className="zara-welcome__hero">
-                <div className="zara-welcome__eyebrow">Your table assistant</div>
-                <h3>Hungry? Let&apos;s find your perfect meal.</h3>
-                <p>Ask in English or Hinglish — “kuch spicy dikhao”, “2 butter naan add karo”, or tap below.</p>
-              </div>
+              <h3 className="zara-welcome__title">{c.title}</h3>
+              <p className="zara-welcome__sub">{c.subtitle}</p>
               <div className="zara-starters">
-                {STARTERS.map(({ icon: Icon, title, sub, msg }) => (
-                  <button key={title} className="zara-starter" onClick={() => send(msg)} disabled={isBusy}>
-                    <span className="zara-starter__icon"><Icon size={18} /></span>
-                    <span className="zara-starter__title">{title}</span>
-                    <span className="zara-starter__sub">{sub}</span>
+                {c.starters.map((s) => (
+                  <button key={s.title} className="zara-starter" onClick={() => send(s.msg)} disabled={isBusy}>
+                    <span className="zara-starter__title">{s.title}</span>
+                    <span className="zara-starter__sub">{s.sub}</span>
                   </button>
                 ))}
               </div>
+              <div className="zara-section-label">Table service</div>
               <div className="zara-services">
-                {SERVICE_ACTIONS.map(({ icon: Icon, label, msg }) => (
-                  <button key={label} className="zara-service" onClick={() => send(msg)} disabled={isBusy}>
-                    <Icon size={15} /> {label}
+                {c.services.map((s) => (
+                  <button key={s.label} className="zara-service" onClick={() => send(s.msg)} disabled={isBusy}>
+                    {s.label}
                   </button>
                 ))}
               </div>
@@ -366,7 +437,6 @@ export function ChatDrawer() {
             if (msg.pending && !msg.text) {
               return (
                 <div key={msg.id} className="zara-row">
-                  <div className="zara-avatar"><Sparkles size={13} /></div>
                   <div className="zara-bubble zara-bubble--bot zara-typing" aria-label="Zara is typing">
                     <span /><span /><span />
                   </div>
@@ -375,13 +445,13 @@ export function ChatDrawer() {
             }
             return (
               <div key={msg.id} className={`zara-row ${isUser ? 'zara-row--user' : ''}`}>
-                {!isUser && <div className="zara-avatar"><Sparkles size={13} /></div>}
                 <div className="zara-col">
+                  {!isUser && <span className="zara-sender">Zara</span>}
                   <div className={`zara-bubble ${isUser ? 'zara-bubble--user' : 'zara-bubble--bot'} ${msg.failed ? 'zara-bubble--error' : ''}`}>
                     <FormattedText text={msg.text} />
                     {msg.failed && msg.retryText && (
                       <button className="zara-retry" onClick={() => send(msg.retryText!, { retryOf: msg.id })} disabled={isBusy}>
-                        <RotateCcw size={12} /> Retry
+                        Retry
                       </button>
                     )}
                   </div>
@@ -409,39 +479,34 @@ export function ChatDrawer() {
           })}
         </div>
 
-        {/* Composer */}
         <footer className="zara-composer">
           <div className="zara-taps no-scrollbar">
-            {QUICK_TAPS.map((qt) => (
-              <button key={qt.label} className="zara-chip" onClick={() => send(qt.msg)} disabled={isBusy}>
-                {qt.label}
+            {c.taps.map((t) => (
+              <button key={t.label} className="zara-chip" onClick={() => send(t.msg)} disabled={isBusy}>
+                {t.label}
               </button>
             ))}
           </div>
-          <form
-            className="zara-inputbar"
-            onSubmit={(e) => { e.preventDefault(); send(input) }}
-          >
+          <form className="zara-inputbar" onSubmit={(e) => { e.preventDefault(); send(input) }}>
             <textarea
               ref={inputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(input) } }}
-              placeholder={isListening ? 'Listening…' : 'Ask Zara — “paneer under ₹300”'}
+              placeholder={isListening ? 'Listening…' : c.placeholder}
               maxLength={500}
               rows={1}
               aria-label="Message Zara"
             />
             <button type="button" onClick={toggleListening}
-                    className={`zara-icon-btn ${isListening ? 'zara-icon-btn--live' : ''}`}
-                    aria-label={isListening ? 'Stop voice input' : 'Voice input'}>
-              {isListening ? <MicOff size={17} /> : <Mic size={17} />}
+                    className={`zara-text-btn zara-voice ${isListening ? 'zara-voice--live' : ''}`}>
+              {isListening ? 'Stop' : 'Voice'}
             </button>
-            <button type="submit" className="zara-send" disabled={!input.trim() || isBusy} aria-label="Send">
-              <ArrowUp size={18} strokeWidth={2.5} />
+            <button type="submit" className="zara-send" disabled={!input.trim() || isBusy}>
+              Send
             </button>
           </form>
-          <div className="zara-disclaimer">Zara can make mistakes — check allergens with staff.</div>
+          <div className="zara-disclaimer">Zara can make mistakes. Please confirm allergens with our staff.</div>
         </footer>
       </section>
     </div>

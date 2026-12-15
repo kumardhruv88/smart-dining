@@ -1,6 +1,6 @@
 import logging
 
-from core.llm import get_llm
+from core.llm import clean_text, get_llm
 from models.schemas import ChatResponse, Suggestion
 from tools.menu_tools import get_popular_items
 
@@ -34,7 +34,7 @@ async def run_greeter(message: str, language: str, time_of_day: str = "lunch",
                 SystemMessage(content=GREETER_SYSTEM_PROMPT.format(restaurant=restaurant, language_instruction=instruction)),
                 HumanMessage(content=message),
             ])
-            text = str(resp.content).strip() or text
+            text = clean_text(str(resp.content)) or text
         except Exception as e:
             logger.error(f"Greeter LLM failed, using template: {e!r}")
 
@@ -42,5 +42,5 @@ async def run_greeter(message: str, language: str, time_of_day: str = "lunch",
         message=text,
         suggestions=suggestions,
         agentUsed="greeter_agent",
-        quickReplies=["Something spicy 🌶️", "Veg only 🥗", "Chef's bestsellers ⭐", "We're a group 👨‍👩‍👧"],
+        quickReplies=["Something spicy", "Veg only", "Chef's bestsellers", "We're a group"],
     )

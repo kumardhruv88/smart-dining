@@ -321,218 +321,160 @@
   }
 }
 
+
 /* ─────────────────────────────────────────────────────────────────────────── */
-/* Zara chat panel                                                             */
+/* Zara chat panel — text-only, light-weight, professional                    */
 /* ─────────────────────────────────────────────────────────────────────────── */
 .zara-root {
-  --z-brand: #E8650A;
-  --z-brand-dark: #C9530A;
-  --z-brand-soft: #FFF1E6;
-  --z-ink: #1F1A17;
-  --z-ink-2: #5B524B;
-  --z-ink-3: #948A82;
-  --z-line: #EEE8E2;
-  --z-bg: #FBF9F7;
+  --z-brand: #D9590B;
+  --z-brand-dark: #B84A08;
+  --z-brand-soft: #FDF3EC;
+  --z-ink: #18181B;
+  --z-ink-2: #52525B;
+  --z-ink-3: #8A8A93;
+  --z-line: #E7E5E4;
+  --z-bg: #FAFAF9;
   --z-veg: #0F8A43;
   position: fixed; inset: 0; z-index: 110;
-  font-family: var(--font-inter), system-ui, -apple-system, "Segoe UI", sans-serif;
-  color: var(--z-ink);
-  -webkit-font-smoothing: antialiased;
+  font-family: var(--font-inter), "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-weight: 400; color: var(--z-ink);
+  -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility; letter-spacing: -0.003em;
 }
-.zara-root button, .zara-root textarea { font-family: inherit; }
-.zara-backdrop {
-  position: absolute; inset: 0; background: rgba(20, 14, 10, 0.42);
-  backdrop-filter: blur(3px); animation: zaraFade .2s ease-out;
-}
+.zara-root button, .zara-root textarea { font-family: inherit; letter-spacing: inherit; }
+.zara-backdrop { position: absolute; inset: 0; background: rgba(15, 15, 18, .38); animation: zaraFade .18s ease-out; }
 .zara-panel {
-  position: absolute; top: 0; right: 0; bottom: 0;
-  width: min(440px, 100vw); display: flex; flex-direction: column;
-  background: var(--z-bg); box-shadow: -12px 0 48px rgba(0,0,0,.18);
-  animation: zaraSlideIn .28s cubic-bezier(.2,.8,.2,1);
+  position: absolute; top: 0; right: 0; bottom: 0; width: min(420px, 100vw);
+  display: flex; flex-direction: column; background: var(--z-bg);
+  border-left: 1px solid var(--z-line); box-shadow: -8px 0 32px rgba(0,0,0,.12);
+  animation: zaraSlideIn .24s cubic-bezier(.2,.8,.2,1);
 }
 @media (max-width: 640px) {
-  .zara-panel {
-    top: auto; left: 0; width: 100vw; height: 92dvh;
-    border-radius: 22px 22px 0 0; animation: zaraSlideUp .28s cubic-bezier(.2,.8,.2,1);
-  }
+  .zara-panel { top: auto; left: 0; width: 100vw; height: 92dvh; border-left: 0;
+    border-radius: 14px 14px 0 0; animation: zaraSlideUp .24s cubic-bezier(.2,.8,.2,1); }
 }
 
 /* Header */
-.zara-header {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 14px 16px; background: #fff; border-bottom: 1px solid var(--z-line); flex-shrink: 0;
-}
-.zara-header__id { display: flex; align-items: center; gap: 12px; }
-.zara-header__name { font-family: var(--font-outfit), var(--font-inter), sans-serif; font-weight: 700; font-size: 17px; letter-spacing: -.01em; }
-.zara-header__status { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--z-ink-3); margin-top: 1px; }
-.zara-online { width: 7px; height: 7px; border-radius: 50%; background: #22C55E; box-shadow: 0 0 0 3px rgba(34,197,94,.18); }
-.zara-avatar {
-  width: 28px; height: 28px; border-radius: 50%; flex-shrink: 0; color: #fff;
-  display: inline-flex; align-items: center; justify-content: center;
-  background: linear-gradient(135deg, #FF8A3D 0%, #E8650A 55%, #C2410C 100%);
-  box-shadow: 0 2px 8px rgba(232,101,10,.28);
-}
-.zara-avatar--lg { width: 42px; height: 42px; }
-.zara-icon-btn {
-  width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0; cursor: pointer;
-  display: inline-flex; align-items: center; justify-content: center;
-  background: transparent; border: 1px solid var(--z-line); color: var(--z-ink-2);
-  transition: background .15s, color .15s, border-color .15s;
-}
-.zara-icon-btn:hover { background: #F5F0EB; color: var(--z-ink); }
-.zara-icon-btn--live { background: #FEE2E2; border-color: #FCA5A5; color: #DC2626; animation: zaraPulse 1.4s infinite; }
+.zara-header { display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 18px; background: #fff; border-bottom: 1px solid var(--z-line); flex-shrink: 0; }
+.zara-header__name { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.zara-header__status { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--z-ink-3); margin-top: 2px; }
+.zara-online { width: 6px; height: 6px; border-radius: 50%; background: #16A34A; }
+.zara-header__actions { display: flex; gap: 4px; }
+.zara-text-btn { background: transparent; border: 0; cursor: pointer; padding: 6px 10px; border-radius: 6px;
+  font-size: 13px; font-weight: 500; color: var(--z-ink-2); transition: background .12s, color .12s; }
+.zara-text-btn:hover { background: #F4F4F5; color: var(--z-ink); }
+
+/* Language bar */
+.zara-langbar { display: flex; gap: 2px; padding: 8px 14px; background: #fff; border-bottom: 1px solid var(--z-line); flex-shrink: 0; }
+.zara-lang { flex: 1; border: 0; background: transparent; cursor: pointer; padding: 7px 0; border-radius: 6px;
+  font-size: 12.5px; font-weight: 500; color: var(--z-ink-3); transition: background .12s, color .12s; }
+.zara-lang:hover { color: var(--z-ink); }
+.zara-lang--active { background: var(--z-ink); color: #fff; }
+.zara-lang--active:hover { color: #fff; }
 
 /* Scroll area */
-.zara-scroll {
-  flex: 1; overflow-y: auto; padding: 18px 14px 10px;
-  display: flex; flex-direction: column; gap: 14px; scroll-behavior: smooth;
-}
-.zara-scroll::-webkit-scrollbar-thumb { background: #E2D9D0; }
+.zara-scroll { flex: 1; overflow-y: auto; padding: 18px 16px 12px; display: flex; flex-direction: column; gap: 14px; }
+.zara-scroll::-webkit-scrollbar-thumb { background: #DCDCDC; }
 
 /* Welcome */
-.zara-welcome { display: flex; flex-direction: column; gap: 12px; animation: zaraRise .35s ease-out; }
-.zara-welcome__hero {
-  border-radius: 18px; padding: 18px; color: #fff;
-  background: radial-gradient(120% 140% at 100% 0%, #FF9A4D 0%, #E8650A 45%, #9A3412 100%);
-  box-shadow: 0 10px 24px rgba(232,101,10,.25);
-}
-.zara-welcome__eyebrow { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; opacity: .85; }
-.zara-welcome__hero h3 { font-family: var(--font-outfit), var(--font-inter), sans-serif; font-size: 20px; font-weight: 700; line-height: 1.25; margin: 6px 0; letter-spacing: -.01em; }
-.zara-welcome__hero p { font-size: 13px; line-height: 1.5; opacity: .92; margin: 0; }
+.zara-welcome { display: flex; flex-direction: column; gap: 10px; animation: zaraRise .3s ease-out; }
+.zara-welcome__title { font-size: 19px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.3; margin: 0; color: var(--z-ink); }
+.zara-welcome__sub { font-size: 13px; line-height: 1.55; color: var(--z-ink-2); margin: 0 0 4px; }
 .zara-starters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.zara-starter {
-  text-align: left; display: flex; flex-direction: column; gap: 2px; cursor: pointer;
-  padding: 12px; border-radius: 14px; background: #fff; border: 1px solid var(--z-line);
-  transition: transform .15s, box-shadow .15s, border-color .15s;
-}
-.zara-starter:hover { transform: translateY(-1px); border-color: #F6C9A6; box-shadow: 0 6px 16px rgba(0,0,0,.06); }
-.zara-starter__icon {
-  width: 32px; height: 32px; border-radius: 10px; margin-bottom: 6px;
-  display: inline-flex; align-items: center; justify-content: center;
-  background: var(--z-brand-soft); color: var(--z-brand);
-}
-.zara-starter__title { font-size: 13.5px; font-weight: 600; color: var(--z-ink); }
+.zara-starter { text-align: left; display: flex; flex-direction: column; gap: 3px; cursor: pointer;
+  padding: 12px 13px; border-radius: 10px; background: #fff; border: 1px solid var(--z-line);
+  transition: border-color .12s, background .12s; }
+.zara-starter:hover { border-color: var(--z-brand); background: var(--z-brand-soft); }
+.zara-starter__title { font-size: 13.5px; font-weight: 500; color: var(--z-ink); }
 .zara-starter__sub { font-size: 12px; color: var(--z-ink-3); }
+.zara-section-label { margin-top: 8px; font-size: 11px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--z-ink-3); }
 .zara-services { display: flex; gap: 6px; flex-wrap: wrap; }
-.zara-service {
-  display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
-  padding: 8px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 500;
-  background: #fff; border: 1px dashed #D9CFC5; color: var(--z-ink-2);
-}
-.zara-service:hover { border-style: solid; border-color: var(--z-brand); color: var(--z-brand); }
+.zara-service { cursor: pointer; padding: 7px 12px; border-radius: 6px; font-size: 12.5px; font-weight: 500;
+  background: #fff; border: 1px solid var(--z-line); color: var(--z-ink-2); transition: border-color .12s, color .12s; }
+.zara-service:hover { border-color: var(--z-ink); color: var(--z-ink); }
 
 /* Messages */
-.zara-row { display: flex; align-items: flex-end; gap: 8px; animation: zaraRise .25s ease-out; }
+.zara-row { display: flex; animation: zaraRise .2s ease-out; }
 .zara-row--user { justify-content: flex-end; }
-.zara-col { display: flex; flex-direction: column; min-width: 0; max-width: calc(100% - 36px); }
-.zara-row--user .zara-col { align-items: flex-end; }
-.zara-bubble { padding: 10px 14px; font-size: 14px; line-height: 1.5; word-wrap: break-word; }
-.zara-bubble--bot {
-  background: #fff; border: 1px solid var(--z-line); color: var(--z-ink);
-  border-radius: 18px 18px 18px 6px; box-shadow: 0 1px 2px rgba(0,0,0,.03);
-}
-.zara-bubble--user {
-  background: var(--z-ink); color: #FBF7F3; border-radius: 18px 18px 6px 18px;
-}
-.zara-bubble--error { background: #FFF7F5; border-color: #FBD5CB; }
-.zara-li { display: flex; gap: 8px; align-items: baseline; padding: 1px 0; }
-.zara-li__dot { width: 5px; height: 5px; border-radius: 50%; background: var(--z-brand); flex-shrink: 0; transform: translateY(-2px); }
-.zara-total { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--z-line); font-weight: 600; }
-.zara-time { font-size: 10.5px; color: var(--z-ink-3); margin: 4px 6px 0; }
+.zara-col { display: flex; flex-direction: column; min-width: 0; max-width: 88%; }
+.zara-row--user .zara-col { align-items: flex-end; max-width: 80%; }
+.zara-sender { font-size: 11.5px; font-weight: 500; color: var(--z-ink-3); margin: 0 2px 4px; }
+.zara-bubble { padding: 10px 13px; font-size: 14px; line-height: 1.55; word-wrap: break-word; }
+.zara-bubble--bot { background: #fff; border: 1px solid var(--z-line); border-radius: 4px 12px 12px 12px; color: var(--z-ink); }
+.zara-bubble--user { background: var(--z-ink); color: #FAFAFA; border-radius: 12px 4px 12px 12px; }
+.zara-bubble--error { border-color: #F5C2B5; background: #FFF8F6; }
+.zara-bubble strong { font-weight: 600; }
+.zara-p { margin: 0; }
+.zara-li { position: relative; padding: 1px 0 1px 14px; }
+.zara-li::before { content: ""; position: absolute; left: 2px; top: .7em; width: 4px; height: 4px; border-radius: 50%; background: var(--z-ink-3); }
+.zara-total { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--z-line); font-weight: 500; }
+.zara-time { font-size: 10.5px; color: var(--z-ink-3); margin: 4px 2px 0; }
 .zara-time--right { text-align: right; }
-.zara-retry {
-  margin-top: 8px; display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
-  font-size: 12px; font-weight: 600; color: var(--z-brand); background: #fff;
-  border: 1px solid #F6C9A6; border-radius: 999px; padding: 4px 10px;
-}
+.zara-retry { margin-top: 8px; cursor: pointer; font-size: 12.5px; font-weight: 500; color: var(--z-brand);
+  background: transparent; border: 1px solid currentColor; border-radius: 6px; padding: 4px 10px; }
 
 /* Typing */
-.zara-typing { display: inline-flex; gap: 5px; padding: 13px 14px; }
-.zara-typing span { width: 7px; height: 7px; border-radius: 50%; background: #D6C9BD; animation: zaraDot 1.2s infinite; }
+.zara-typing { display: inline-flex; gap: 4px; padding: 13px 14px; }
+.zara-typing span { width: 6px; height: 6px; border-radius: 50%; background: #C8C8CC; animation: zaraDot 1.2s infinite; }
 .zara-typing span:nth-child(2) { animation-delay: .15s; }
 .zara-typing span:nth-child(3) { animation-delay: .3s; }
 
-/* Suggestion cards */
-.zara-cards { display: flex; gap: 10px; overflow-x: auto; padding: 10px 2px 4px; scroll-snap-type: x mandatory; }
-.zara-card {
-  width: 168px; flex-shrink: 0; scroll-snap-align: start; display: flex; flex-direction: column;
-  background: #fff; border: 1px solid var(--z-line); border-radius: 16px; overflow: hidden;
-  transition: box-shadow .15s, transform .15s;
-}
-.zara-card:hover { box-shadow: 0 8px 20px rgba(0,0,0,.08); transform: translateY(-1px); }
-.zara-card__media { position: relative; height: 104px; background: #F3EEE9; }
+/* Dish cards */
+.zara-cards { display: flex; gap: 10px; overflow-x: auto; padding: 10px 1px 2px; scroll-snap-type: x mandatory; }
+.zara-card { width: 164px; flex-shrink: 0; scroll-snap-align: start; display: flex; flex-direction: column;
+  background: #fff; border: 1px solid var(--z-line); border-radius: 10px; overflow: hidden; transition: border-color .12s; }
+.zara-card:hover { border-color: #CFCFD3; }
+.zara-card__media { position: relative; height: 100px; background: #F2F2F2; }
 .zara-card__media img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.zara-card__badge {
-  position: absolute; left: 8px; top: 8px; display: inline-flex; align-items: center; gap: 3px;
-  font-size: 10px; font-weight: 700; letter-spacing: .02em; color: #fff;
-  background: linear-gradient(90deg, #E8650A, #F59E0B); padding: 3px 7px; border-radius: 6px;
-}
+.zara-card__badge { position: absolute; left: 8px; top: 8px; font-size: 10.5px; font-weight: 500; color: #fff;
+  background: rgba(24,24,27,.82); padding: 2px 7px; border-radius: 4px; }
 .zara-card__body { padding: 9px 10px 10px; display: flex; flex-direction: column; gap: 4px; flex: 1; }
-.zara-card__title { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--z-ink); min-width: 0; }
+.zara-card__title { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; color: var(--z-ink); min-width: 0; }
 .zara-card__title > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.zara-card__reason { font-size: 11.5px; color: var(--z-ink-3); margin: 0; line-height: 1.35;
+.zara-card__reason { font-size: 11.5px; color: var(--z-ink-3); margin: 0; line-height: 1.4;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .zara-card__footer { display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding-top: 4px; }
-.zara-card__price { font-size: 14px; font-weight: 700; color: var(--z-ink); }
+.zara-card__price { font-size: 13.5px; font-weight: 500; color: var(--z-ink); }
 .zara-card__error { font-size: 11px; color: #DC2626; }
-.zara-add {
-  display: inline-flex; align-items: center; gap: 3px; cursor: pointer;
-  min-width: 64px; justify-content: center; height: 30px; padding: 0 10px;
-  font-size: 12.5px; font-weight: 800; letter-spacing: .03em;
-  color: var(--z-veg); background: #fff; border: 1px solid #D5D9D6; border-radius: 9px;
-  box-shadow: 0 2px 6px rgba(0,0,0,.06); transition: background .15s;
-}
-.zara-add:hover { background: #F2FBF5; }
+.zara-add { cursor: pointer; min-width: 62px; height: 28px; padding: 0 10px; font-size: 12px; font-weight: 600;
+  letter-spacing: .04em; color: var(--z-veg); background: #fff; border: 1px solid #CFD8D2; border-radius: 6px; transition: background .12s; }
+.zara-add:hover { background: #F1F8F3; }
 .zara-add--done { background: var(--z-veg); color: #fff; border-color: var(--z-veg); }
 .zara-add--done:hover { background: #0C7537; }
 
 /* Chips */
 .zara-replies { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.zara-chip {
-  white-space: nowrap; cursor: pointer; height: 32px; padding: 0 13px; border-radius: 999px;
-  font-size: 12.5px; font-weight: 500; color: var(--z-ink-2); background: #fff;
-  border: 1px solid var(--z-line); transition: border-color .15s, color .15s, background .15s;
-}
-.zara-chip:hover:not(:disabled) { border-color: var(--z-brand); color: var(--z-brand); }
+.zara-chip { white-space: nowrap; cursor: pointer; height: 30px; padding: 0 12px; border-radius: 6px;
+  font-size: 12.5px; font-weight: 400; color: var(--z-ink-2); background: #fff; border: 1px solid var(--z-line);
+  transition: border-color .12s, color .12s; }
+.zara-chip:hover:not(:disabled) { border-color: var(--z-ink); color: var(--z-ink); }
 .zara-chip:disabled { opacity: .5; cursor: default; }
-.zara-chip--accent { color: var(--z-brand); border-color: #F6C9A6; background: var(--z-brand-soft); font-weight: 600; }
+.zara-chip--accent { color: var(--z-brand); border-color: #F2CDB4; background: var(--z-brand-soft); font-weight: 500; }
+.zara-chip--accent:hover:not(:disabled) { border-color: var(--z-brand); color: var(--z-brand-dark); }
 
 /* Composer */
-.zara-composer {
-  background: #fff; border-top: 1px solid var(--z-line); flex-shrink: 0;
-  padding-bottom: env(safe-area-inset-bottom);
-}
-.zara-taps {
-  display: flex; gap: 6px; overflow-x: auto; padding: 10px 14px 4px;
-  mask-image: linear-gradient(90deg, transparent 0, #000 14px, #000 calc(100% - 24px), transparent 100%);
-}
-.zara-inputbar {
-  display: flex; align-items: flex-end; gap: 8px; margin: 8px 12px 4px; padding: 6px 6px 6px 14px;
-  background: var(--z-bg); border: 1.5px solid var(--z-line); border-radius: 22px;
-  transition: border-color .15s, box-shadow .15s;
-}
-.zara-inputbar:focus-within { border-color: var(--z-brand); box-shadow: 0 0 0 4px rgba(232,101,10,.1); background: #fff; }
-.zara-inputbar textarea {
-  flex: 1; border: 0; outline: 0; background: transparent; resize: none;
-  font-size: 14.5px; line-height: 1.45; color: var(--z-ink); padding: 8px 0; max-height: 112px;
-}
+.zara-composer { background: #fff; border-top: 1px solid var(--z-line); flex-shrink: 0; padding-bottom: env(safe-area-inset-bottom); }
+.zara-taps { display: flex; gap: 6px; overflow-x: auto; padding: 10px 16px 2px; }
+.zara-inputbar { display: flex; align-items: flex-end; gap: 4px; margin: 8px 14px 4px; padding: 5px 5px 5px 12px;
+  background: #fff; border: 1px solid #D4D4D8; border-radius: 10px; transition: border-color .12s, box-shadow .12s; }
+.zara-inputbar:focus-within { border-color: var(--z-ink); box-shadow: 0 0 0 3px rgba(24,24,27,.06); }
+.zara-inputbar textarea { flex: 1; border: 0; outline: 0; background: transparent; resize: none;
+  font-size: 14px; line-height: 1.45; color: var(--z-ink); padding: 7px 0; max-height: 112px; }
 .zara-inputbar textarea::placeholder { color: var(--z-ink-3); }
-.zara-inputbar .zara-icon-btn { border: 0; }
-.zara-send {
-  width: 38px; height: 38px; border-radius: 50%; flex-shrink: 0; border: 0; cursor: pointer;
-  display: inline-flex; align-items: center; justify-content: center; color: #fff;
-  background: var(--z-brand); transition: background .15s, transform .15s, opacity .15s;
-}
-.zara-send:hover:not(:disabled) { background: var(--z-brand-dark); transform: translateY(-1px); }
+.zara-voice { padding: 7px 8px; font-size: 12.5px; }
+.zara-voice--live { color: #DC2626; background: #FEF2F2; }
+.zara-send { height: 32px; padding: 0 14px; border-radius: 7px; border: 0; cursor: pointer; flex-shrink: 0;
+  font-size: 13px; font-weight: 500; color: #fff; background: var(--z-brand); transition: background .12s, opacity .12s; }
+.zara-send:hover:not(:disabled) { background: var(--z-brand-dark); }
 .zara-send:disabled { opacity: .35; cursor: default; }
 .zara-disclaimer { text-align: center; font-size: 10.5px; color: var(--z-ink-3); padding: 2px 0 10px; }
 
 @keyframes zaraFade { from { opacity: 0 } to { opacity: 1 } }
-@keyframes zaraSlideIn { from { transform: translateX(24px); opacity: 0 } to { transform: none; opacity: 1 } }
-@keyframes zaraSlideUp { from { transform: translateY(32px); opacity: 0 } to { transform: none; opacity: 1 } }
-@keyframes zaraRise { from { transform: translateY(6px); opacity: 0 } to { transform: none; opacity: 1 } }
-@keyframes zaraDot { 0%, 60%, 100% { transform: translateY(0); background: #D6C9BD } 30% { transform: translateY(-4px); background: #E8650A } }
-@keyframes zaraPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(220,38,38,.35) } 50% { box-shadow: 0 0 0 6px rgba(220,38,38,0) } }
+@keyframes zaraSlideIn { from { transform: translateX(20px); opacity: 0 } to { transform: none; opacity: 1 } }
+@keyframes zaraSlideUp { from { transform: translateY(28px); opacity: 0 } to { transform: none; opacity: 1 } }
+@keyframes zaraRise { from { transform: translateY(4px); opacity: 0 } to { transform: none; opacity: 1 } }
+@keyframes zaraDot { 0%, 60%, 100% { opacity: .35 } 30% { opacity: 1 } }
 @media (prefers-reduced-motion: reduce) {
   .zara-root *, .zara-root *::before, .zara-root *::after { animation: none !important; transition: none !important; }
 }
