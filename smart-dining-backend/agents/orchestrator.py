@@ -25,6 +25,7 @@ wording warmly in the guest's chosen language, and falls back to the template
 if any fact (dish, quantity, amount, phone, order code) would be lost.
 """
 import asyncio
+import difflib
 import logging
 import re
 import time
@@ -73,6 +74,14 @@ COPY = {
                   "telugu-english": "\"{name}\" menu lo dorakaledu. Ivi emaina kavala?"},
     "add_failed": {"english": "I couldn't add {name} right now. Please use the Add button on the menu.", "hinglish": "{name} abhi add nahi ho paya. Menu pe Add button use karo.",
                    "telugu-english": "{name} ippudu add avvaledu. Menu lo Add button vaadandi."},
+    "removed_all": {"english": "Done, I've cleared your cart ({names}).", "hinglish": "Ho gaya, cart khaali kar diya ({names}).",
+                    "telugu-english": "Ayyindi, cart khaali chesanu ({names})."},
+    "remove_failed": {"english": "I couldn't remove {name} just now. You can remove it from the cart screen.",
+                      "hinglish": "{name} abhi hata nahi paayi. Cart screen se hata sakte ho.",
+                      "telugu-english": "{name} ippudu teeseyalekapoyanu. Cart screen nunchi teeseyandi."},
+    "cart_already_empty": {"english": "Your cart is already empty.", "hinglish": "Cart pehle se khaali hai.",
+                           "telugu-english": "Cart already khaali ga undi."},
+    "cart_now": {"english": "Your cart now:\n{summary}", "hinglish": "Ab aapka cart:\n{summary}", "telugu-english": "Ippudu mee cart:\n{summary}"},
     "removed": {"english": "Removed {name} from your cart.", "hinglish": "{name} cart se hata diya.", "telugu-english": "{name} cart nunchi teesesanu."},
     "not_in_cart": {"english": "{name} isn't in your cart.", "hinglish": "{name} cart mein nahi hai.", "telugu-english": "{name} cart lo ledu."},
     "cart_empty": {"english": "Your cart is empty. Would you like some suggestions?", "hinglish": "Cart abhi khaali hai. Kuch suggest karun?",
@@ -282,17 +291,105 @@ async def handle_add_item(ctx: TurnContext) -> ChatResponse:
                         quickReplies=["Place order", "Add something else", "Show my cart"])
 
 
+def _match_cart_entry(name: str, cart: list) -> dict | None:
+    """Find which cart line the guest means: menu match first, then fuzzy match on cart names only."""
+    if not name or not cart:
+        return None
+    item, conf = menu_tools.find_item_by_name(name)
+    if item and conf >= 0.6:
+        hit = next((c for c in cart if c["itemId"] == item.id), None)
+        if hit:
+            return hit
+    q = name.lower().strip()
+    for c in cart:
+        if q in c["name"].lower() or c["name"].lower() in q:
+            return c
+    names = {c["name"].lower(): c for c in cart}
+    close = difflib.get_close_matches(q, list(names), n=1, cutoff=0.6)
+    return names[close[0]] if close else None
+
+
 async def handle_remove_item(ctx: TurnContext) -> ChatResponse:
-    live = normalize_cart_items(await get_cart(ctx.req.sessionId)) or ctx.cart
-    raw_name = ctx.nlu.entities.get("item_name") or ""
-    item, conf = menu_tools.find_item_by_name(raw_name)
-    entry = next((c for c in live if item and c["itemId"] == item.id), None)
-    if not entry or conf < 0.7:
-        return ChatResponse(message=t("not_in_cart", ctx.lang, name=raw_name or "That"), agentUsed="cart_agent")
-    ok = bool(entry.get("cartItemId")) and await remove_from_cart(ctx.req.sessionId, entry["cartItemId"])
-    if not ok:
-        return ChatResponse(message=t("add_failed", ctx.lang, name=entry["name"]), agentUsed="cart_agent")
-    return ChatResponse(message=t("removed", ctx.lang, name=entry["name"]), action="cart_updated", agentUsed="cart_agent")
+    """
+    Remove one dish, the last-added dish or everything; then (optionally) add a
+    replacement in the same turn and show the updated cart. Removal always runs
+    first so "hata do aur X add karo" behaves exactly as the guest expects.
+    """
+    sid = ctx.req.sessionId
+    ents = ctx.nlu.entities
+    live = normalize_cart_items(await get_cart(sid)) or ctx.cart
+    raw_name = (ents.get("item_name") or "").strip()
+
+    if ents.get("remove_all"):
+        targets = list(live)
+    elif ents.get("remove_last"):
+        targets = live[-1:]
+    else:
+        hit = _match_cart_entry(raw_name, live)
+        targets = [hit] if hit else []
+
+    removed, failed = [], []
+    for entry in targets:
+        ok = bool(entry.get("cartItemId")) and await remove_from_cart(sid, entry["cartItemId"])
+        (removed if ok else failed).append(entry)
+    removed_ids = {e["itemId"] for e in removed}
+    remaining = [c for c in live if c["itemId"] not in removed_ids]
+
+    parts: list[str] = []
+    if removed:
+        if ents.get("remove_all") and not failed:
+            parts.append(t("removed_all", ctx.lang, names=", ".join(e["name"] for e in removed)))
+        else:
+            parts.append(t("removed", ctx.lang, name=", ".join(e["name"] for e in removed)))
+    elif ents.get("remove_all") and not live:
+        parts.append(t("cart_already_empty", ctx.lang))
+    elif not failed:
+        parts.append(t("not_in_cart", ctx.lang, name=raw_name or "That dish"))
+    if failed:
+        parts.append(t("remove_failed", ctx.lang, name=", ".join(e["name"] for e in failed)))
+
+    suggestions: list[Suggestion] = []
+    action = "cart_updated" if removed else None
+
+    # Replacement dish requested in the same message → add it now
+    add_name = (ents.get("add_item_name") or "").strip()
+    if add_name:
+        item, conf = menu_tools.find_item_by_name(add_name)
+        if item is None or conf < 0.7:
+            parts.append(t("not_found", ctx.lang, name=add_name))
+            suggestions = [Suggestion(itemId=c.id, name=c.name, price=c.price, reason="Closest match", imageUrl=c.imageUrl)
+                           for c in menu_tools.name_candidates(add_name)]
+        else:
+            qty = int(ents.get("add_quantity") or 1)
+            ok, _ = await add_to_cart(sid, item.id, qty)
+            if ok:
+                action = "cart_updated"
+                existing = next((c for c in remaining if c["itemId"] == item.id), None)
+                if existing:
+                    existing["quantity"] += qty
+                    parts.append(t("already", ctx.lang, name=item.name, qty=existing["quantity"]))
+                else:
+                    remaining.append({"itemId": item.id, "name": item.name, "price": item.price, "quantity": qty})
+                    parts.append(t("added", ctx.lang, qty=qty, name=item.name))
+                suggestions = [Suggestion(itemId=item.id, name=item.name, price=item.price, reason="Just added",
+                                          imageUrl=item.imageUrl)]
+                await SessionMemory.update(sid, "last_suggested", [item.id])
+            else:
+                parts.append(t("add_failed", ctx.lang, name=item.name))
+
+    # Show where the cart stands now
+    if action == "cart_updated":
+        if remaining:
+            parts.append(t("cart_now", ctx.lang, summary=cart_summary_text(remaining)))
+        else:
+            parts.append(t("cart_empty", ctx.lang))
+    ctx.cart = remaining
+
+    quick = ["Place order", "Add something else", "Show my cart"] if remaining else ["Show bestsellers", "Veg options"]
+    if not removed and not add_name and live and not failed:
+        quick = [f"Remove {c['name']}" for c in live[:3]]
+    return ChatResponse(message="\n\n".join(parts), suggestions=suggestions, action=action,
+                        agentUsed="cart_agent", quickReplies=quick)
 
 
 async def handle_view_cart(ctx: TurnContext) -> ChatResponse:

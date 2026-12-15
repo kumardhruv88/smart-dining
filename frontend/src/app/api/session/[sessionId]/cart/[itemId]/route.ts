@@ -44,16 +44,13 @@ async function validateOwnership(
     };
   }
 
-  // Allow internal server-to-server requests
+  // Internal server-to-server requests (AI backend) skip the cookie check,
+  // but the item must still belong to this session (checked below).
   const isInternal = isInternalRequest(req);
-  if (isInternal) {
-    return { session };
-  }
-
   const cookieSessionId =
     req.cookies.get("sid")?.value ?? getSessionIdFromCookie();
 
-  if (!cookieSessionId || cookieSessionId !== sessionId) {
+  if (!isInternal && (!cookieSessionId || cookieSessionId !== sessionId)) {
     return {
       error: NextResponse.json(
         { error: "Unauthorized: session cookie mismatch." },
