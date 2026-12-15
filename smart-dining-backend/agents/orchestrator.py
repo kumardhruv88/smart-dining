@@ -276,6 +276,7 @@ async def handle_checkout(ctx: TurnContext) -> ChatResponse:
                             agentUsed="checkout_agent", quickReplies=["Show bestsellers ⭐"])
 
     summary = cart_summary_text(validation["items"])
+    summary += f"\nEstimated prep time: ~{validation['estimated_wait_minutes']} min"
     phone = ctx.mem.get("checkout_phone")
     if phone:
         res = await send_otp_via_chat(phone)

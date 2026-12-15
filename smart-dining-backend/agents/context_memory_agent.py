@@ -37,7 +37,7 @@ async def update_context(session_id: str, new_preferences: dict, detected_langua
         # Only durable constraints are remembered; per-turn moods (spicy, sweet, budget) are not.
         durable = {k: v for k, v in (new_preferences or {}).items()
                    if k in {"veg_only", "dairy_free", "gluten_free", "nuts_free", "jain", "no_onions",
-                            "no_mushroom", "skip_dessert", "non_veg"}}
+                            "no_mushroom", "skip_dessert", "non_veg", "peanut_allergy", "diabetic", "keto"}}
         durable.update(extract_preferences(message))
         if durable.get("veg_only"):
             durable["non_veg"] = False

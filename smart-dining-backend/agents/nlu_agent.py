@@ -24,7 +24,7 @@ INTENTS = {
 PREF_KEYS = {
     "dairy_free", "no_onions", "veg_only", "non_veg", "spicy", "light", "filling",
     "skip_dessert", "sweet", "bestseller", "gluten_free", "nuts_free", "no_mushroom",
-    "budget", "jain",
+    "budget", "jain", "peanut_allergy", "diabetic", "keto",
 }
 
 NLU_SYSTEM_PROMPT = """You are a multilingual intent classifier for a restaurant ordering assistant.
@@ -41,7 +41,7 @@ INTENTS:
 - VIEW_CART: wants to see the cart ("what's in my cart", "cart dikhao")
 - FALLBACK: anything else
 
-PREFERENCES (booleans): dairy_free, no_onions, veg_only, non_veg, spicy, light, filling, skip_dessert, sweet, bestseller, gluten_free, nuts_free, no_mushroom, jain
+PREFERENCES (booleans): dairy_free, no_onions, veg_only, non_veg, spicy, light, filling, skip_dessert, sweet, bestseller, gluten_free, nuts_free, peanut_allergy, no_mushroom, jain, diabetic, keto
 Also "budget": number in rupees if the guest gives a price limit ("under 300" -> 300).
 LANGUAGE: english | hinglish | telugu-english
 

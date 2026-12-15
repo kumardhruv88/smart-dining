@@ -28,6 +28,7 @@ Rules:
 
 Guest preferences: {preferences}
 Time of day: {time_of_day}
+Weather right now: {weather} (if hot, lean to cooling dishes/drinks; if cold or rainy, warm comfort food)
 Already in cart: {cart_names}
 
 CANDIDATES:
@@ -52,7 +53,7 @@ def build_filters(preferences: dict, message: str) -> dict:
     excl = set()
     if preferences.get("dairy_free"):
         excl.add("dairy")
-    if preferences.get("nuts_free"):
+    if preferences.get("nuts_free") or preferences.get("peanut_allergy"):
         excl.update({"nuts", "peanut"})
     if preferences.get("gluten_free"):
         excl.add("gluten")
@@ -97,8 +98,10 @@ def get_candidates(message: str, time_of_day: str, preferences: dict, cart_ids: 
     budget = preferences.get("budget")
     if budget:
         pool = [i for i in pool if i.price <= float(budget)] or pool
-    if preferences.get("skip_dessert"):
+    if preferences.get("skip_dessert") or preferences.get("diabetic") or preferences.get("keto"):
         pool = [i for i in pool if "dessert" not in i.category.lower()]
+    if preferences.get("keto"):
+        pool = [i for i in pool if not any(w in i.category.lower() for w in ("bread", "rice"))] or pool
     if preferences.get("no_mushroom"):
         pool = [i for i in pool if "mushroom" not in i.name.lower()]
     if preferences.get("no_onions") or preferences.get("jain"):
@@ -135,6 +138,11 @@ async def run_recommendation(message: str, time_of_day: str, preferences: dict, 
         return deterministic()
 
     from langchain_core.messages import HumanMessage, SystemMessage
+    from tools.weather_tools import get_current_weather
+    try:
+        weather = await get_current_weather() or "unknown"   # cached 30 min, 3s timeout
+    except Exception:
+        weather = "unknown"
     cand_json = json.dumps([{"id": i.id, "name": i.name, "category": i.category,
                              "description": i.description[:120], "tags": i.tags} for i in candidates], ensure_ascii=False)
     prompt = REC_SYSTEM_PROMPT.format(
@@ -142,6 +150,7 @@ async def run_recommendation(message: str, time_of_day: str, preferences: dict, 
         language_instruction=_LANG.get(language_detected, "Reply in casual English."),
         preferences=json.dumps({k: v for k, v in preferences.items() if v}),
         time_of_day=time_of_day,
+        weather=weather,
         cart_names=", ".join(str(c.get("name")) for c in cart_summary or []) or "nothing yet",
         candidates=cand_json,
     )

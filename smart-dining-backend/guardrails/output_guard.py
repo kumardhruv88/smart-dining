@@ -27,7 +27,7 @@ def _excluded_allergens(prefs: dict) -> set:
     out = set()
     if prefs.get("dairy_free") or prefs.get("no_dairy"):
         out.add("dairy")
-    if prefs.get("nuts_free") or prefs.get("no_nuts"):
+    if prefs.get("nuts_free") or prefs.get("no_nuts") or prefs.get("peanut_allergy"):
         out.update({"nuts", "peanut"})
     if prefs.get("gluten_free") or prefs.get("no_gluten"):
         out.add("gluten")
