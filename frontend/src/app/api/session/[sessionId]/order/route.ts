@@ -17,6 +17,7 @@
  * Response: { orderId, status, estimatedWait, items, total, tax }
  */
 
+import { isInternalRequest } from "@/lib/internal-auth";
 import { getSession } from "@/lib/session";
 import { getCart, calculateTotal } from "@/lib/cart";
 import { db } from "@/lib/db";
@@ -101,7 +102,7 @@ export async function POST(
       );
     }
 
-    const isInternal = req.headers.get("x-internal-request") === "true";
+    const isInternal = isInternalRequest(req);
     const cookieSid = req.cookies.get("sid")?.value;
     if (!isInternal && (!cookieSid || cookieSid !== sessionId)) {
       return NextResponse.json(

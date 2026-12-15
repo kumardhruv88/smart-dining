@@ -1,69 +1,56 @@
-<div align="center">
-  <img src="https://img.icons8.com/color/96/000000/brain.png" alt="AI Brain Logo" width="80" />
-  <h1>🧠 Smart Dining: AI Backend</h1>
-  <p>The agentic microservice powering the Smart Dining Assistant.</p>
-  
-  [![Python](https://img.shields.io/badge/Python-3.11-blue?logo=python)](https://python.org/)
-  [![FastAPI](https://img.shields.io/badge/FastAPI-Latest-green?logo=fastapi)](https://fastapi.tiangolo.com/)
-  [![LangChain](https://img.shields.io/badge/LangChain-Orchestration-orange?logo=langchain)](https://langchain.com/)
-  [![Groq](https://img.shields.io/badge/LLM-Groq-red?logo=groq)](https://groq.com/)
-</div>
+# Smart Dining — AI Service
 
-<br/>
+FastAPI microservice behind **Zara**, the in-restaurant dining assistant. Runs on Hugging Face Spaces (Docker, port 7860) and is called server-side by the Next.js app on Vercel.
 
-> This repository contains the FastAPI microservice that handles all AI interactions for the Smart Dining Assistant. It utilizes a multi-agent orchestration pattern to understand conversational context, perform semantic menu searches, and coordinate user intent.
-
-## 🏗️ Agent Architecture
+## Pipeline
 
 ```mermaid
 graph TD
-    User([User Request via SSE]) --> NLU[NLU Agent<br/>llama-3.3-8b]
-    NLU -->|Structured Intent| Orchestrator{Agent Orchestrator}
-    
-    Orchestrator -->|GREET| Greeter[Greeter Agent]
-    Orchestrator -->|RECOMMEND| Recommender[Recommendation Agent]
-    Orchestrator -->|ADD_ITEM| AddTool[Add to Cart Tool]
-    Orchestrator -->|CHECKOUT| Checkout[Order Validation Agent]
-    
-    Recommender --> FAISS[(FAISS Vector Store)]
-    Recommender --> Redis[(Redis Session Memory)]
+  M[Guest message] --> IG[Input guardrails<br/>sanitise · injection · abuse · allergy flag]
+  IG -->|blocked| R0[Safe canned reply]
+  IG --> CTX[Context<br/>cart · session memory · history]
+  CTX --> NLU[NLU<br/>rules first → LLM 8B, schema-validated]
+  NLU --> RES[Intent resolution]
+  RES --> H{Router}
+  H --> G[Greeter]
+  H --> REC[Recommendation<br/>FAISS/keyword retrieve → filter → LLM rank]
+  H --> CART[Cart add/remove/view<br/>fuzzy name match]
+  H --> UP[Upsell<br/>rule-based, honest copy]
+  H --> GRP[Group coordinator]
+  H --> CO[Checkout → phone → OTP → order]
+  H --> SVC[Order status · call waiter · bill]
+  G & REC & CART & UP & GRP & CO & SVC --> OG[Output guardrails<br/>grounding · diet safety · PII · leak check]
+  OG --> OUT[ChatResponse / SSE]
+  OUT -.-> MEM[(Redis session memory<br/>in-memory fallback)]
 ```
 
-## 🚀 Quick Start
+**Design rules**
+- The LLM only *chooses among* pre-filtered, real menu items; the output guard re-checks every suggestion against the catalogue and overwrites name/price/image, so dishes and prices cannot be hallucinated.
+- Transactional steps (cart, checkout, OTP, order) are deterministic templates — no LLM.
+- Upsells never invent offers, discounts or cooking times.
+- Every LLM call has a timeout and a fallback model; with no `GROQ_API_KEY` the service still works in deterministic mode.
+- The menu loads from `NEXT_PUBLIC_APP_URL/api/menu`, falls back to `data/menu.json`, and re-syncs every 10 min.
 
-### Prerequisites
-- Python 3.11+
-- A Groq API Key
+## Endpoints
 
-### Local Setup
-1. Clone the repository:
-```bash
-git clone https://github.com/kumardhruv88/smart-dining-backend
-cd smart-dining-backend
-```
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/health` | status, menu source, vector store, Redis, LLM |
+| POST | `/chat` | JSON reply |
+| GET | `/stream` | same pipeline as SSE (`data: "<token>"`, meta frame, `[DONE]`) |
+| POST | `/validate-order` | deterministic cart validation |
+| POST | `/upsell-check` | rule-based upsell |
+| POST | `/set-order-flow` | `chat` / `traditional` |
+| POST | `/admin/reload-menu` | force re-sync (`x-internal-key`) |
 
-2. Install dependencies:
+## Configuration (HF Space secrets)
+
+See `.env.example`. Required: `GROQ_API_KEY`, `NEXT_PUBLIC_APP_URL`. Recommended: `REDIS_URL`, `INTERNAL_API_KEY` (same value on Vercel).
+Models are env-driven (`GROQ_MODEL`, `NLU_MODEL`, `GROQ_FALLBACK_MODEL`) — if Groq retires one, change the secret; no code change.
+
+## Local
+
 ```bash
 pip install -r requirements.txt
+uvicorn main:app --port 7860 --reload
 ```
-
-3. Configure Environment Variables (`.env`):
-```env
-GROQ_API_KEY="your-groq-api-key"
-REDIS_URL="your-upstash-redis-url"
-```
-
-4. Run the FastAPI server:
-```bash
-uvicorn main:app --host 0.0.0.0 --port 7860 --reload
-```
-
-## 🛠️ Key Technologies
-- **FastAPI:** High-performance async API framework.
-- **LangChain:** Framework for building agentic AI applications.
-- **Groq (Llama-3.3-70B):** Lightning-fast LLM inference for near-instant streaming.
-- **FAISS:** Local vector database for sub-5ms semantic menu searches without hallucination.
-- **Redis:** Manages session memory, cart context, and user preferences.
-
-## 📄 License
-MIT License. Created for the Smart Dining Assistant Internship Project.

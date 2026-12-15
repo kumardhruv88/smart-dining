@@ -19,6 +19,11 @@ interface RouteParams {
   params: { sessionId: string };
 }
 
+// The AI service can take a few seconds on a cold start; Vercel's default
+// 10s limit was aborting requests ("operation was aborted due to timeout").
+export const maxDuration = 30;
+export const dynamic = "force-dynamic";
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Zod schema
 // ─────────────────────────────────────────────────────────────────────────────
@@ -200,7 +205,7 @@ export async function POST(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(requestBody),
-      signal: AbortSignal.timeout(9000), // 9s timeout to stay within Vercel's 10s limit
+      signal: AbortSignal.timeout(25000), // within maxDuration (30s)
     });
 
     steps.push(`10. HF responded status=${aiRes.status}`);
@@ -208,8 +213,9 @@ export async function POST(
     if (!aiRes.ok) {
       const text = await aiRes.text();
       console.error("[AI service error]", aiRes.status, text, "Steps:", steps);
+      // Guest-friendly message; technical details stay in the logs.
       return NextResponse.json(
-        { error: `AI service error: ${aiRes.status}`, details: text.slice(0, 200), debug: steps },
+        { message: "Zara is waking up — please try again in a few seconds.", suggestions: [], error: `AI service error: ${aiRes.status}` },
         { status: 502 }
       );
     }
@@ -235,7 +241,7 @@ export async function POST(
     console.error("[POST /api/session/[sessionId]/ai/chat]", error, "Steps:", steps);
     const errMsg = error instanceof Error ? error.message : String(error);
     return NextResponse.json(
-      { error: `Failed to process AI chat request: ${errMsg}`, debug: steps },
+      { message: "I couldn't reach the kitchen brain just now — please try again.", suggestions: [], error: errMsg },
       { status: 500 }
     );
   }

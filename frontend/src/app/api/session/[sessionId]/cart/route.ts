@@ -5,6 +5,7 @@
  * // Force editor TS server revalidation
  */
 
+import { isInternalRequest } from "@/lib/internal-auth";
 import { getSession, getSessionIdFromCookie } from "@/lib/session";
 import { getCart, addToCart, calculateTotal, updateCartItem, removeFromCart } from "@/lib/cart";
 import { db } from "@/lib/db";
@@ -39,7 +40,7 @@ async function validateSessionOwnership(
   }
 
   // Allow internal server-to-server requests
-  const isInternal = req.headers.get("x-internal-request") === "true";
+  const isInternal = isInternalRequest(req);
   if (isInternal) {
     return { session };
   }

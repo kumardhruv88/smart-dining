@@ -1,241 +1,170 @@
+"""
+Recommendation agent — retrieve → filter → (LLM) rank & phrase.
+
+Retrieval and all hard filters (diet, allergens, budget, cart, skipped
+categories) happen in code BEFORE the LLM sees anything, so the LLM can only
+pick from safe candidates. The output guard re-validates everything afterwards.
+If the LLM is unavailable, a deterministic top-3 is returned.
+"""
 import json
 import logging
-from langchain_core.messages import SystemMessage, HumanMessage
-from langchain_groq import ChatGroq
+import random
+
+from core.llm import get_llm, parse_json_object
 from models.schemas import ChatResponse, Suggestion
-from config import GROQ_API_KEY, GROQ_MODEL
-from tools.menu_tools import search_menu
+from tools import menu_tools
 
 logger = logging.getLogger(__name__)
 
-REC_SYSTEM_PROMPT = """You are Zara, a casual dining assistant at Spice Garden restaurant.
-STRICT RULES:
-- The output MUST be a valid JSON object. Do NOT wrap it in markdown block.
-- Schema: {"message": "...", "suggestions": [{"itemId": "uuid", "name": "Item Name", "price": 249, "reason": "short reason"}]}
-- message: MAX 2 short casual sentences. No paragraphs.
-- suggestions: exactly 2-3 items, ONLY from the menu list provided below.
-- NEVER suggest any item not present in the provided menu_items_json.
-- reason: max 5 words per item.
-- If user wrote in Hinglish, reply in Hinglish in the message field.
-- Never ask follow-up questions. Just suggest items directly.
-- Never mention cuisines or items not in our menu (no pizza, pasta, etc.)
+REC_SYSTEM_PROMPT = """You are Zara, the friendly dining assistant at {restaurant}.
+Pick the 3 best dishes for the guest from CANDIDATES and reply as a JSON object:
+{{"message": "1-2 short, warm sentences", "suggestions": [{{"itemId": "<id from CANDIDATES>", "reason": "max 6 words"}}]}}
 
-Available menu items (use ONLY these):
-{menu_items_json}
+Rules:
+- Use ONLY itemIds from CANDIDATES. Never mention dishes that are not in CANDIDATES.
+- Do not state prices, discounts, offers or cooking times.
+- Do not ask follow-up questions; just recommend.
+- {language_instruction}
 
-Current cart: {cart_summary}
+Guest preferences: {preferences}
 Time of day: {time_of_day}
-User preferences: {preferences}
-{language_instruction}"""
+Already in cart: {cart_names}
 
-async def run_recommendation(message: str, time_of_day: str, preferences: dict, cart_summary: list, language_detected: str = "english", working_memory: list = None) -> ChatResponse:
-    from tools.menu_tools import MENU_CACHE
-    import re
-    import random
-    
-    # ─────────────────────────────────────────────────────────────────
-    # 1. Build filters from MERGED preferences (session + current turn)
-    # ─────────────────────────────────────────────────────────────────
-    filters = {}
-    if preferences.get("veg_only") or preferences.get("veg"):
+CANDIDATES:
+{candidates}"""
+
+_LANG = {
+    "hinglish": "Reply in Hinglish using Roman script only (no Devanagari), e.g. 'Yeh try karo, ekdum mast hai!'",
+    "telugu-english": "Reply in casual Telugu-English (Roman script), keep it simple.",
+}
+
+
+def build_filters(preferences: dict, message: str) -> dict:
+    filters: dict = {}
+    if preferences.get("veg_only") or preferences.get("veg") or preferences.get("jain"):
         filters["veg"] = True
-    if preferences.get("non_veg") or preferences.get("non-veg"):
+    elif preferences.get("non_veg"):
         filters["non_veg"] = True
     if preferences.get("spicy"):
         filters["spicy"] = True
     if preferences.get("light"):
         filters["light"] = True
+    excl = set()
+    if preferences.get("dairy_free"):
+        excl.add("dairy")
+    if preferences.get("nuts_free"):
+        excl.update({"nuts", "peanut"})
+    if preferences.get("gluten_free"):
+        excl.add("gluten")
+    msg = message.lower()
+    if any(neg in msg for neg in ("no ", "without", "allerg", "free", "nahi", "avoid")):
+        for words, allergen in ((("dairy", "milk", "paneer", "cheese", "doodh"), "dairy"),
+                                (("nut", "peanut", "kaju", "badam"), "nuts"),
+                                (("gluten", "wheat", "atta"), "gluten")):
+            if any(w in msg for w in words):
+                excl.add(allergen)
+    if excl:
+        filters["exclude_allergens"] = sorted(excl)
+    return filters
 
-    # Allergen exclusions from preferences
-    exclude_allergens = []
-    if preferences.get("dairy_free") or preferences.get("no_dairy"):
-        exclude_allergens.append("dairy")
-    if preferences.get("nuts_free") or preferences.get("no_nuts"):
-        exclude_allergens.append("nuts")
-        exclude_allergens.append("peanut")
-    if preferences.get("gluten_free") or preferences.get("no_gluten"):
-        exclude_allergens.append("gluten")
-    if preferences.get("no_mushroom") or preferences.get("hate_mushroom") or preferences.get("mushroom_free"):
-        exclude_allergens.append("mushroom")
 
-    # Allergen exclusions from message text
-    msg_lower = message.lower()
-    allergen_negatives = ["no", "allergy", "free", "without", "se allergy", "allergic", "avoid", "na ho", "nai", "nahi", "hate", "don't like", "allergies"]
-    if any(neg in msg_lower for neg in allergen_negatives):
-        if any(w in msg_lower for w in ["dairy", "milk", "paneer", "doodh", "cheese"]):
-            exclude_allergens.append("dairy")
-        if any(w in msg_lower for w in ["nut", "peanut", "kaju", "badam"]):
-            exclude_allergens.append("nuts")
-            exclude_allergens.append("peanut")
-        if any(w in msg_lower for w in ["gluten", "wheat", "atta"]):
-            exclude_allergens.append("gluten")
-        if any(w in msg_lower for w in ["mushroom", "fungus"]):
-            exclude_allergens.append("mushroom")
+def _query_for(message: str, preferences: dict) -> str:
+    extras = []
+    if preferences.get("sweet"):
+        extras.append("dessert sweet")
+    if preferences.get("filling"):
+        extras.append("hearty main course")
+    if preferences.get("bestseller"):
+        extras.append("bestseller popular")
+    return " ".join([message, *extras])
 
-    if exclude_allergens:
-        filters["exclude_allergens"] = list(set(exclude_allergens))
 
-    # Cart item IDs to avoid re-recommending
-    cart_item_ids = [item.get("itemId") or item.get("menuItemId") for item in cart_summary] if cart_summary else []
+def get_candidates(message: str, time_of_day: str, preferences: dict, cart_ids: set, k: int = 12) -> list:
+    filters = build_filters(preferences, message)
+    msg = message.lower()
+    surprise = preferences.get("surprise") or any(p in msg for p in ("surprise", "kuch bhi", "apne hisab", "anything"))
+    if surprise:
+        pool = menu_tools._apply_filters(list(menu_tools.MENU_CACHE), filters)
+        pool = sorted(pool, key=lambda i: -i.popularScore)[:40]
+        random.shuffle(pool)
+    elif preferences.get("bestseller") and len(msg.split()) <= 4:
+        pool = menu_tools._apply_filters(sorted(menu_tools.MENU_CACHE, key=lambda i: -i.popularScore), filters)
+    else:
+        pool = menu_tools.search_menu(_query_for(message, preferences), filters, k=30)
+        if not pool:
+            pool = menu_tools._apply_filters(menu_tools.get_popular_items(time_of_day, n=30), filters)
 
-    # ─────────────────────────────────────────────────────────────────
-    # 2. Apply category exclusions (skip_dessert etc.)
-    # ─────────────────────────────────────────────────────────────────
-    skip_categories = []
+    budget = preferences.get("budget")
+    if budget:
+        pool = [i for i in pool if i.price <= float(budget)] or pool
     if preferences.get("skip_dessert"):
-        skip_categories.append("dessert")
+        pool = [i for i in pool if "dessert" not in i.category.lower()]
+    if preferences.get("no_mushroom"):
+        pool = [i for i in pool if "mushroom" not in i.name.lower()]
+    if preferences.get("no_onions") or preferences.get("jain"):
+        pool = [i for i in pool if "onion" not in i.name.lower()]
+    return [i for i in pool if i.id not in cart_ids][:k]
 
-    # ─────────────────────────────────────────────────────────────────
-    # 3. Check for "Surprise me" path
-    # ─────────────────────────────────────────────────────────────────
-    is_surprise = (
-        preferences.get("surprise")
-        or "surprise" in msg_lower
-        or "kuch bhi" in msg_lower
-        or "surprise me" in msg_lower
-        or "apne hisab se" in msg_lower
+
+def _fallback_message(language: str, has_items: bool) -> str:
+    if not has_items:
+        return ("Hmm, nothing on the menu matches all of that. Want me to relax a filter?"
+                if language != "hinglish" else "Hmm, in sab filters ke saath kuch nahi mila. Thoda relax karein?")
+    return "Here are a few guest favourites you'll love:" if language != "hinglish" else "Yeh kuch favourites try karo:"
+
+
+async def run_recommendation(message: str, time_of_day: str, preferences: dict, cart_summary: list,
+                             language_detected: str = "english", working_memory: list | None = None,
+                             restaurant: str = "Spice Garden") -> ChatResponse:
+    cart_ids = {str(c.get("itemId") or c.get("menuItemId")) for c in (cart_summary or [])}
+    candidates = get_candidates(message, time_of_day, preferences, cart_ids)
+    if not candidates:
+        return ChatResponse(message=_fallback_message(language_detected, False), agentUsed="recommendation_agent",
+                            quickReplies=["Show bestsellers", "Veg options", "Something spicy"])
+
+    def deterministic() -> ChatResponse:
+        top = sorted(candidates[:6], key=lambda i: -i.popularScore)[:3]
+        return ChatResponse(
+            message=_fallback_message(language_detected, True),
+            suggestions=[Suggestion(itemId=i.id, name=i.name, price=i.price, reason="Guest favourite", imageUrl=i.imageUrl) for i in top],
+            agentUsed="recommendation_agent",
+        )
+
+    llm = get_llm(temperature=0.6, max_tokens=300, json_mode=True)
+    if llm is None:
+        return deterministic()
+
+    from langchain_core.messages import HumanMessage, SystemMessage
+    cand_json = json.dumps([{"id": i.id, "name": i.name, "category": i.category,
+                             "description": i.description[:120], "tags": i.tags} for i in candidates], ensure_ascii=False)
+    prompt = REC_SYSTEM_PROMPT.format(
+        restaurant=restaurant,
+        language_instruction=_LANG.get(language_detected, "Reply in casual English."),
+        preferences=json.dumps({k: v for k, v in preferences.items() if v}),
+        time_of_day=time_of_day,
+        cart_names=", ".join(str(c.get("name")) for c in cart_summary or []) or "nothing yet",
+        candidates=cand_json,
     )
-
-    if is_surprise:
-        candidates = [i for i in MENU_CACHE if i.isAvailable and i.id not in cart_item_ids]
-        if filters.get("veg"):
-            candidates = [i for i in candidates if "veg" in i.tags and "non-veg" not in i.tags]
-        if filters.get("non_veg"):
-            candidates = [i for i in candidates if "non-veg" in i.tags]
-        if filters.get("spicy"):
-            candidates = [i for i in candidates if "spicy" in i.tags]
-        if filters.get("light"):
-            candidates = [i for i in candidates if "light" in i.tags]
-        if filters.get("exclude_allergens"):
-            for allergen in filters["exclude_allergens"]:
-                candidates = [i for i in candidates if allergen not in getattr(i, "allergens", [])]
-        for cat in skip_categories:
-            candidates = [i for i in candidates if cat not in i.category.lower()]
-        random.shuffle(candidates)
-        available_items = candidates[:10]
-    else:
-        # 4. Semantic search
-        query = message + " " + " ".join([str(k) for k, v in preferences.items() if v])
-        items = search_menu(query, filters)
-        print(f"FAISS results for '{message}': {len(items)} items found")
-        print(f"Items: {[r.name for r in items]}")
-        
-        if not items:
-            from tools.menu_tools import get_popular_items
-            items = get_popular_items(time_of_day)
-            
-        # Filter cart items and skipped categories
-        available_items = [
-            i for i in items
-            if i.id not in cart_item_ids
-            and all(cat not in i.category.lower() for cat in skip_categories)
-        ]
-        
-        # Apply mushroom exclusion post-search (MENU_CACHE allergens)
-        if "mushroom" in (filters.get("exclude_allergens") or []):
-            available_items = [i for i in available_items if "mushroom" not in [a.lower() for a in getattr(i, "allergens", [])]]
-            # Also filter by name as backup
-            available_items = [i for i in available_items if "mushroom" not in i.name.lower()]
-
-    # ─────────────────────────────────────────────────────────────────
-    # 5. Build prompt and call LLM
-    # ─────────────────────────────────────────────────────────────────
-    menu_items_json = json.dumps([{
-        "id": i.id, "name": i.name, "price": i.price,
-        "description": i.description, "category": i.category
-    } for i in available_items])
-
-    if language_detected.lower() == "hinglish":
-        language_instruction = "Reply in Hinglish using Roman script ONLY (no Devanagari/Hindi fonts). Example: 'Yaar, yeh try karo - bilkul light aur tasty hai!'"
-    else:
-        language_instruction = "Reply in casual English. Max 2 sentences."
-        
-    prompt = REC_SYSTEM_PROMPT
-    prompt = prompt.replace("{time_of_day}", str(time_of_day))
-    prompt = prompt.replace("{preferences}", json.dumps(preferences))
-    prompt = prompt.replace("{cart_summary}", json.dumps(cart_summary))
-    prompt = prompt.replace("{menu_items_json}", str(menu_items_json))
-    prompt = prompt.replace("{language_instruction}", language_instruction)
-
-    llm = ChatGroq(
-        model=GROQ_MODEL, 
-        api_key=GROQ_API_KEY, 
-        temperature=0.7, 
-        max_tokens=300,
-        model_kwargs={"response_format": {"type": "json_object"}}
-    )
-    messages = [
-        SystemMessage(content=prompt)
-    ]
-    if working_memory:
-        for ex in working_memory[-3:]:
-            if ex['role'] == 'user':
-                messages.append(HumanMessage(content=ex['content']))
-            elif ex['role'] == 'assistant':
-                messages.append(SystemMessage(content=f"Zara: {ex['content']}"))
-    
+    messages = [SystemMessage(content=prompt)]
+    for ex in (working_memory or [])[-4:]:
+        if ex.get("role") == "user":
+            messages.append(HumanMessage(content=ex.get("content", "")))
     messages.append(HumanMessage(content=message))
-
-    # ─────────────────────────────────────────────────────────────────
-    # 6. Parse response
-    # ─────────────────────────────────────────────────────────────────
-    def parse_recommendation_response(raw: str) -> dict:
-        import re, json
-        # Strip markdown code blocks if present
-        clean = re.sub(r'```json|```', '', raw).strip()
-        try:
-            return json.loads(clean)
-        except:
-            # Fallback: extract JSON object
-            match = re.search(r'\{.*\}', clean, re.DOTALL)
-            if match:
-                try:
-                    return json.loads(match.group())
-                except: pass
-            return {"message": clean, "suggestions": []}
 
     try:
         response = await llm.ainvoke(messages)
-        content = str(response.content).strip()
-
-        parsed = parse_recommendation_response(content)
-        display_msg = parsed.get("message", "")
-        suggestions_raw = parsed.get("suggestions", [])
-
-        # Inject imageUrl from MENU_CACHE
-        for s in suggestions_raw:
-            item_id = s.get("itemId") or s.get("id")
-            matched = next((i for i in MENU_CACHE if i.id == item_id), None)
-            if matched:
-                s["imageUrl"] = matched.imageUrl or ""
-                s["itemId"] = matched.id  # Normalize key
-            else:
-                s["imageUrl"] = ""
-            # Ensure itemId key exists
-            if "id" in s and "itemId" not in s:
-                s["itemId"] = s["id"]
-
+        data = parse_json_object(str(response.content))
+        by_id = {i.id: i for i in candidates}
         suggestions = []
-        for s in suggestions_raw:
-            try:
-                suggestions.append(Suggestion(**{k: v for k, v in s.items() if k in Suggestion.model_fields}))
-            except Exception as se:
-                logger.warning(f"Suggestion parse error: {se}, data: {s}")
-
-        if not display_msg:
-            display_msg = "Here are some great options for you!"
-
-        return ChatResponse(
-            message=display_msg,
-            suggestions=suggestions,
-            action=None,
-            agentUsed="recommendation_agent"
-        )
+        for s in data.get("suggestions", []) if isinstance(data.get("suggestions"), list) else []:
+            item = by_id.get(str(s.get("itemId") or s.get("id") or ""))
+            if item:
+                suggestions.append(Suggestion(itemId=item.id, name=item.name, price=item.price,
+                                              reason=str(s.get("reason", ""))[:60], imageUrl=item.imageUrl))
+        if not suggestions:
+            return deterministic()
+        return ChatResponse(message=str(data.get("message") or _fallback_message(language_detected, True)),
+                            suggestions=suggestions[:3], agentUsed="recommendation_agent")
     except Exception as e:
-        logger.error(f"Recommendation failed: {e}")
-        return ChatResponse(
-            message="I'm having trouble fetching recommendations right now. Please try again.",
-            suggestions=[],
-            action=None,
-            agentUsed="recommendation_agent"
-        )
+        logger.error(f"Recommendation LLM failed, using deterministic picks: {e!r}")
+        return deterministic()

@@ -17,8 +17,14 @@ interface AiPickSectionProps {
 }
 
 import { useAppStore } from '@/store'
+import { resolveFoodImage, SAFE_FOOD_IMAGE } from '@/lib/food-image'
 
 function getSmartImage(imageUrl?: string, name?: string): string {
+  return resolveFoodImage(name || '', '', imageUrl, 400)
+}
+
+// Superseded by resolveFoodImage; kept unused for reference.
+function legacySmartImage(imageUrl?: string, name?: string): string {
   if (imageUrl && !imageUrl.includes('placehold.co') && imageUrl.startsWith('http')) return imageUrl
   const txt = (name || '').toLowerCase()
   if (txt.includes('idli') || txt.includes('idly')) return 'https://images.unsplash.com/photo-1589301760014-d929f3979dbc?auto=format&fit=crop&w=400&q=80'
@@ -234,7 +240,8 @@ export function AiPickSection({ sessionId, timeOfDay, onAdd, tableId: propTableI
                   className="w-full h-full object-cover"
                   onError={(e) => {
                     // If image fails to load, use default food image
-                    (e.currentTarget as HTMLImageElement).src = 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=400&q=80'
+                    const img = e.currentTarget as HTMLImageElement
+                    if (img.src !== SAFE_FOOD_IMAGE) img.src = SAFE_FOOD_IMAGE
                   }}
                 />
               </div>

@@ -1,82 +1,67 @@
-import json
+"""
+Sentiment monitor.
+
+Heuristics by default (zero latency, zero cost); optional LLM classification
+when ENABLE_LLM_SENTIMENT=true. Result drives tone: after repeated
+frustration Zara simplifies and offers human help.
+"""
 import logging
-from langchain_core.messages import SystemMessage, HumanMessage
-from langchain_groq import ChatGroq
-from config import GROQ_MODEL, GROQ_API_KEY
+import re
+
+from config import ENABLE_LLM_SENTIMENT
+from core.llm import get_llm, parse_json_object
 from memory.session_memory import SessionMemory
 
 logger = logging.getLogger(__name__)
 
-SENTIMENT_SYSTEM_PROMPT = """Classify the sentiment of this message from a restaurant customer.
-Return ONLY valid JSON, no other text:
-{"sentiment": "frustrated|confused|happy|neutral", "confidence": 0.0-1.0}
+_FRUSTRATED = ("not working", "useless", "stupid", "ridiculous", "wrong", "again?", "ugh", "why can't",
+               "why cant", "bakwas", "bekar", "kya bakwas", "stop", "don't want", "dont want", "worst", "!!!")
+_CONFUSED = ("what?", "huh", "i don't get", "confus", "samajh nahi", "matlab", "how do i", "kaise")
+_HAPPY = ("thanks", "thank you", "great", "awesome", "perfect", "love", "nice", "badhiya", "mast", "shukriya")
 
-Rules:
-- "frustrated": angry, annoyed, CAPS, swear words, complaints, "stop", "I don't want", "ugh", "why can't you"
-- "confused": doesn't understand, asking same thing again, "what?", "how", "I don't get it"
-- "happy": thank you, great, love it, awesome, perfect, 
-- "neutral": normal requests, queries, browsing"""
 
-async def monitor_sentiment(session_id: str, message: str) -> None:
-    if len(message) <= 8:
-        return
+def quick_sentiment(message: str) -> str:
+    lower = message.lower()
+    letters = [c for c in message if c.isalpha()]
+    if len(letters) > 8 and sum(c.isupper() for c in letters) / len(letters) > 0.6:
+        return "frustrated"
+    if any(w in lower for w in _FRUSTRATED):
+        return "frustrated"
+    if any(w in lower for w in _CONFUSED):
+        return "confused"
+    if any(w in lower for w in _HAPPY):
+        return "happy"
+    return "neutral"
 
-    llm = ChatGroq(model=GROQ_MODEL, api_key=GROQ_API_KEY, temperature=0.2, max_tokens=150)
-    messages = [
-        SystemMessage(content=SENTIMENT_SYSTEM_PROMPT),
-        HumanMessage(content=message)
-    ]
+
+async def _llm_sentiment(message: str) -> str | None:
+    llm = get_llm(temperature=0.0, max_tokens=40, json_mode=True)
+    if llm is None:
+        return None
+    from langchain_core.messages import HumanMessage, SystemMessage
     try:
-        response = await llm.ainvoke(messages)
-        content = str(response.content).strip()
-
-        # Parse JSON
-        if content.startswith("```"):
-            content = content.replace("```json", "").replace("```", "").strip()
-
-        import re
-        json_match = re.search(r'\{[\s\S]*\}', content)
-        if json_match:
-            content = json_match.group(0)
-
-        data = json.loads(content)
-        sentiment = data.get("sentiment", "neutral")
-
-        # Get current session memory
-        mem = await SessionMemory.get(session_id)
-        prev_sentiment = mem.get("sentiment", "neutral")
-        prev_neg_count = mem.get("negative_count", 0)
-
-        # Track consecutive negative sentiments
-        is_negative = sentiment in ("frustrated", "confused")
-        if is_negative:
-            neg_count = prev_neg_count + 1
-        else:
-            neg_count = 0  # Reset on positive/neutral
-
-        # Trigger rephrase after 2+ consecutive negative messages
-        should_rephrase = neg_count >= 2
-
-        # If extremely frustrated (caps, exclamation, rude), rephrase immediately
-        msg_has_caps = sum(1 for c in message if c.isupper()) > len(message) * 0.4
-        has_frustration_words = any(w in message.lower() for w in [
-            "stop", "dont want", "don't want", "ridiculous", "stupid", "useless",
-            "confusing", "why cant", "why can't", "ugh", "argh", "!!!"
+        resp = await llm.ainvoke([
+            SystemMessage(content='Classify restaurant-guest sentiment. Return JSON {"sentiment": "frustrated|confused|happy|neutral"}'),
+            HumanMessage(content=message),
         ])
-        if msg_has_caps or has_frustration_words:
-            should_rephrase = True
-
-        # Also rephrase after 4+ messages with no cart additions (hesitation detection)
-        msg_count = mem.get("msg_count", 0) + 1
-        cart_additions = mem.get("cart_additions", 0)
-        if msg_count >= 4 and cart_additions == 0:
-            should_rephrase = True
-
-        await SessionMemory.update(session_id, "sentiment", sentiment)
-        await SessionMemory.update(session_id, "negative_count", neg_count)
-        await SessionMemory.update(session_id, "should_rephrase", should_rephrase)
-        await SessionMemory.update(session_id, "msg_count", msg_count)
-
-        logger.info(f"Sentiment [{session_id}]: {sentiment}, neg_count={neg_count}, should_rephrase={should_rephrase}")
+        s = parse_json_object(str(resp.content)).get("sentiment")
+        return s if s in {"frustrated", "confused", "happy", "neutral"} else None
     except Exception as e:
-        logger.error(f"Sentiment tracking failed: {e}")
+        logger.error(f"LLM sentiment failed: {e!r}")
+        return None
+
+
+async def monitor_sentiment(session_id: str, message: str) -> str:
+    sentiment = quick_sentiment(message)
+    if sentiment == "neutral" and ENABLE_LLM_SENTIMENT and len(re.findall(r"\w+", message)) > 3:
+        sentiment = await _llm_sentiment(message) or sentiment
+
+    mem = await SessionMemory.get(session_id)
+    neg = mem.get("negative_count", 0) + 1 if sentiment in ("frustrated", "confused") else 0
+    await SessionMemory.update_many(session_id, {
+        "sentiment": sentiment,
+        "negative_count": neg,
+        "should_rephrase": neg >= 2 or sentiment == "frustrated",
+        "msg_count": mem.get("msg_count", 0) + 1,
+    })
+    return sentiment

@@ -16,8 +16,11 @@
  */
 
 import { db } from "@/lib/db";
+import { filterByCategoryKeywords, getFallbackMenu, withDbTimeout } from "@/lib/menu-fallback";
 import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+
+export const dynamic = "force-dynamic";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -33,11 +36,13 @@ const TimeSchema = z
 // Category mappings
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Keywords matched case-insensitively against the category name, so they work
+// for every naming variant in the data ("Veg Mains", "Mains Veg", "Beverages Hot"...).
 const TIME_CATEGORY_MAP: Record<TimeOfDay, string[]> = {
-  breakfast: ["Beverages Hot"],
-  lunch: ["Mains"],
-  evening: ["Starters", "Beverages Cold"],
-  dinner: ["Mains", "Starters"],
+  breakfast: ["Breakfast", "Beverages"],
+  lunch: ["Mains", "Breads"],
+  evening: ["Starters", "Beverages"],
+  dinner: ["Mains", "Starters", "Desserts"],
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -62,6 +67,8 @@ function detectTimeOfDay(): TimeOfDay {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
+  let categories: string[] = TIME_CATEGORY_MAP[detectTimeOfDay()];
+  let timeOfDay: TimeOfDay = detectTimeOfDay();
   try {
     const { searchParams } = new URL(req.url);
     const rawTime = searchParams.get("time") ?? undefined;
@@ -78,27 +85,26 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       );
     }
 
-    const timeOfDay: TimeOfDay = parsed.success && parsed.data
-      ? parsed.data
-      : detectTimeOfDay();
+    timeOfDay = parsed.success && parsed.data ? parsed.data : detectTimeOfDay();
+    categories = TIME_CATEGORY_MAP[timeOfDay];
 
-    const categories = TIME_CATEGORY_MAP[timeOfDay];
-
-    const items = await db.menuItem.findMany({
-      where: {
-        available: true,
-        category: { in: categories },
-      },
-      orderBy: { popularScore: "desc" },
-      take: 5,
-    });
+    const items = await withDbTimeout(
+      db.menuItem.findMany({
+        where: {
+          available: true,
+          OR: categories.map((c) => ({
+            category: { contains: c, mode: "insensitive" as const },
+          })),
+        },
+        orderBy: { popularScore: "desc" },
+        take: 5,
+      })
+    );
 
     return NextResponse.json({ items, timeOfDay });
   } catch (error) {
-    console.error("[GET /api/popular]", error);
-    return NextResponse.json(
-      { error: "Failed to fetch popular items." },
-      { status: 500 }
-    );
+    console.error("[GET /api/popular] DB unavailable, using snapshot:", error);
+    const items = filterByCategoryKeywords(getFallbackMenu(), categories).slice(0, 5);
+    return NextResponse.json({ items, timeOfDay, source: "fallback" });
   }
 }

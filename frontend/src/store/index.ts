@@ -44,6 +44,8 @@ export interface AppState {
   chatMessages: any[]
   addChatMessage: (msg: any) => void
   updateChatMessage: (id: string, text: string, suggestions?: any[]) => void
+  patchChatMessage: (id: string, patch: Record<string, any>) => void
+  clearChat: () => void
 
   toasts: { id: string; message: string; type: 'success' | 'info' | 'warning' | 'error'; duration?: number }[]
   addToast: (message: string, type: 'success' | 'info' | 'warning' | 'error', duration?: number) => void
@@ -110,6 +112,10 @@ export const useAppStore = create<AppState>((set) => ({
   updateChatMessage: (id, text, suggestions) => set((state) => ({
     chatMessages: state.chatMessages.map(m => m.id === id ? { ...m, text, ...(suggestions ? { suggestions } : {}) } : m)
   })),
+  patchChatMessage: (id, patch) => set((state) => ({
+    chatMessages: state.chatMessages.map(m => m.id === id ? { ...m, ...patch } : m)
+  })),
+  clearChat: () => set({ chatMessages: [] }),
 
   toasts: [],
   addToast: (message, type, duration = 3000) => set((state) => {

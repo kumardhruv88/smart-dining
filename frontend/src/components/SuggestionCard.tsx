@@ -1,134 +1,94 @@
 import React, { useState } from 'react'
+import { Check, Plus, Star } from 'lucide-react'
+import { resolveFoodImage, SAFE_FOOD_IMAGE } from '@/lib/food-image'
 
-function getRealImageUrl(imageUrl?: string, name?: string) {
-  // If imageUrl is valid and not a placeholder, use it directly
-  if (imageUrl && !imageUrl.includes('placehold.co') && imageUrl.startsWith('http')) {
-    return imageUrl
-  }
-  
-  // Smart keyword-based fallback using Unsplash food photos
-  const txt = (name || '').toLowerCase()
-  
-  // Meat / Non-veg mains
-  if (txt.includes('rogan') || txt.includes('josh')) return 'https://images.unsplash.com/photo-1585937421612-70a008356fbe?auto=format&fit=crop&w=300&q=80'
-  if (txt.includes('mutton') || txt.includes('lamb')) return 'https://images.unsplash.com/photo-1603360946369-dc9bb6258143?auto=format&fit=crop&w=300&q=80'
-  if (txt.includes('chicken') || txt.includes('tikka') || txt.includes('butter chicken')) return 'https://images.unsplash.com/photo-1599487405270-81781229f338?auto=format&fit=crop&w=300&q=80'
-  if (txt.includes('fish') || txt.includes('prawn') || txt.includes('seafood')) return 'https://images.unsplash.com/photo-1519708227418-c8fd9a32b7a2?auto=format&fit=crop&w=300&q=80'
-  if (txt.includes('kebab') || txt.includes('seekh') || txt.includes('tandoori')) return 'https://images.unsplash.com/photo-1529543544282-ea669407fca3?auto=format&fit=crop&w=300&q=80'
-  
-  // Veg mains
-  if (txt.includes('paneer') || txt.includes('makhani')) return 'https://images.unsplash.com/photo-1567188040759-fb8a883dc6d6?auto=format&fit=crop&w=300&q=80'
-  if (txt.includes('dal') || txt.includes('tadka') || txt.includes('makhani')) return 'https://images.unsplash.com/photo-1546833999-b9f581a1996d?auto=format&fit=crop&w=300&q=80'
-  if (txt.includes('biryani') || txt.includes('pulao')) return 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?auto=format&fit=crop&w=300&q=80'
-  if (txt.includes('curry') || txt.includes('masala') || txt.includes('sabzi')) return 'https://images.unsplash.com/photo-1585937421612-70a008356fbe?auto=format&fit=crop&w=300&q=80'
-  
-  // Breads
-  if (txt.includes('naan') || txt.includes('roti') || txt.includes('paratha') || txt.includes('bread')) return 'https://images.unsplash.com/photo-1610975989137-6e5d8f17e6a2?auto=format&fit=crop&w=300&q=80'
-  if (txt.includes('rice') || txt.includes('chawal')) return 'https://images.unsplash.com/photo-1633945274405-b6c8069047b0?auto=format&fit=crop&w=300&q=80'
-  
-  // Starters / Snacks
-  if (txt.includes('samosa') || txt.includes('pakora') || txt.includes('chaat') || txt.includes('starter')) return 'https://images.unsplash.com/photo-1601050690597-df0568f70950?auto=format&fit=crop&w=300&q=80'
-  if (txt.includes('soup') || txt.includes('shorba')) return 'https://images.unsplash.com/photo-1547592166-23ac45744acd?auto=format&fit=crop&w=300&q=80'
-  
-  // Desserts
-  if (txt.includes('jamun') || txt.includes('kulfi') || txt.includes('kheer') || txt.includes('halwa')) return 'https://images.unsplash.com/photo-1551024601-bec78aea704b?auto=format&fit=crop&w=300&q=80'
-  if (txt.includes('cake') || txt.includes('brownie') || txt.includes('ice cream')) return 'https://images.unsplash.com/photo-1563805042-7684c019e1cb?auto=format&fit=crop&w=300&q=80'
-  
-  // Beverages
-  if (txt.includes('lassi') || txt.includes('chaas') || txt.includes('buttermilk')) return 'https://images.unsplash.com/photo-1622597467836-f3e6dc5a7edd?auto=format&fit=crop&w=300&q=80'
-  if (txt.includes('tea') || txt.includes('chai') || txt.includes('coffee')) return 'https://images.unsplash.com/photo-1544145945-f90425340c7e?auto=format&fit=crop&w=300&q=80'
-  if (txt.includes('juice') || txt.includes('lemonade') || txt.includes('shake')) return 'https://images.unsplash.com/photo-1546171753-97d7676e4602?auto=format&fit=crop&w=300&q=80'
-  
-  // Combo / Thali
-  if (txt.includes('combo') || txt.includes('thali') || txt.includes('meal') || txt.includes('set')) return 'https://images.unsplash.com/photo-1567188040759-fb8a883dc6d6?auto=format&fit=crop&w=300&q=80'
-  
-  // Default food image
-  return 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=300&q=80'
+const FALLBACK_IMG = SAFE_FOOD_IMAGE
+
+/** Indian FSSAI-style food marker: green square/dot = veg, red square/triangle = non-veg. */
+export function FoodTypeMarker({ veg, size = 14 }: { veg?: boolean | null; size?: number }) {
+  if (veg === undefined || veg === null) return null
+  const color = veg ? '#0F8A43' : '#C0392B'
+  return (
+    <span
+      aria-label={veg ? 'Vegetarian' : 'Non-vegetarian'}
+      title={veg ? 'Veg' : 'Non-veg'}
+      style={{
+        width: size, height: size, border: `1.5px solid ${color}`, borderRadius: 3,
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, background: '#fff',
+      }}
+    >
+      {veg ? (
+        <span style={{ width: size * 0.45, height: size * 0.45, borderRadius: '50%', background: color }} />
+      ) : (
+        <span style={{
+          width: 0, height: 0, borderLeft: `${size * 0.26}px solid transparent`,
+          borderRight: `${size * 0.26}px solid transparent`, borderBottom: `${size * 0.45}px solid ${color}`,
+        }} />
+      )}
+    </span>
+  )
 }
 
-interface SuggestionCardProps {
+export interface SuggestionItem {
   itemId: string
   name: string
   price: number
-  reason: string
+  reason?: string
   imageUrl?: string
-  onAdd: (item: { itemId: string, name: string, price: number, imageUrl?: string }) => Promise<boolean>
+  veg?: boolean | null
+  bestseller?: boolean
+  description?: string
 }
 
-export function SuggestionCard({ itemId, name, price, reason, imageUrl, onAdd }: SuggestionCardProps) {
-  const [added, setAdded] = useState(false)
+interface SuggestionCardProps extends SuggestionItem {
+  onAdd: (item: SuggestionItem) => Promise<boolean>
+}
+
+export function SuggestionCard(props: SuggestionCardProps) {
+  const { name, price, reason, imageUrl, veg, bestseller, onAdd } = props
+  const [count, setCount] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
 
   const handleAdd = async () => {
-    const success = await onAdd({ itemId, name, price, imageUrl })
-    if (success) {
-      setAdded(true)
-      setTimeout(() => setAdded(false), 2000)
-    }
+    if (busy) return
+    setBusy(true)
+    setFailed(false)
+    const ok = await onAdd(props)
+    setBusy(false)
+    if (ok) setCount((c) => c + 1)
+    else setFailed(true)
   }
 
   return (
-    <div
-      style={{ 
-        background: '#FFFFFF', 
-        border: '1px solid #E8DCC8',
-        borderRadius: '12px',
-        padding: '10px',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '8px',
-        width: '160px',
-        flexShrink: 0,
-        marginRight: '8px',
-        transition: 'all 0.2s'
-      }}
-      onMouseEnter={(e) => {
-        (e.currentTarget as HTMLDivElement).style.borderColor = '#D4C4A8';
-        (e.currentTarget as HTMLDivElement).style.boxShadow = '0 4px 12px rgba(0,0,0,0.05)';
-      }}
-      onMouseLeave={(e) => {
-        (e.currentTarget as HTMLDivElement).style.borderColor = '#E8DCC8';
-        (e.currentTarget as HTMLDivElement).style.boxShadow = 'none';
-      }}
-    >
-      <div style={{ width: '100%', height: '90px', borderRadius: '8px', border: '1px solid #E8DCC8', flexShrink: 0, overflow: 'hidden', background: '#FAF7F2' }}>
-        {getRealImageUrl(imageUrl, name) ? (
-          <img src={getRealImageUrl(imageUrl, name)} alt={name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-        ) : (
-          <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', color: '#B8A898' }}>No Img</div>
+    <div className="zara-card">
+      <div className="zara-card__media">
+        <img src={resolveFoodImage(name, '', imageUrl, 400)} alt={name} loading="lazy"
+             onError={(e) => { (e.currentTarget as HTMLImageElement).src = FALLBACK_IMG }} />
+        {bestseller && (
+          <span className="zara-card__badge"><Star size={10} fill="currentColor" /> Bestseller</span>
         )}
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
-        <h4 style={{ color: '#2D1810', fontSize: '13px', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', margin: '0 0 2px 0', fontFamily: 'var(--font-sans)' }}>
-          {name}
-        </h4>
-        <span style={{ color: '#E8650A', fontSize: '13px', fontWeight: 700, fontFamily: 'var(--font-sans)', marginBottom: '8px' }}>₹{price}</span>
-        
-        <button
-          onClick={handleAdd}
-          disabled={added}
-          style={{
-            background: added ? '#E8DCC8' : '#E8650A',
-            color: added ? '#8B7355' : 'white',
-            fontSize: '12px',
-            padding: '6px 0',
-            width: '100%',
-            borderRadius: '6px',
-            border: 'none',
-            cursor: added ? 'default' : 'pointer',
-            fontWeight: 600,
-            fontFamily: 'var(--font-sans)',
-            transition: 'all 0.2s',
-          }}
-          onMouseEnter={(e) => {
-            if (!added) (e.currentTarget as HTMLButtonElement).style.background = '#D4580A'
-          }}
-          onMouseLeave={(e) => {
-            if (!added) (e.currentTarget as HTMLButtonElement).style.background = '#E8650A'
-          }}
-        >
-          {added ? 'Added' : 'Add to Cart'}
-        </button>
+      <div className="zara-card__body">
+        <div className="zara-card__title">
+          <FoodTypeMarker veg={veg} size={13} />
+          <span title={name}>{name}</span>
+        </div>
+        {reason && <p className="zara-card__reason">{reason}</p>}
+
+        <div className="zara-card__footer">
+          <span className="zara-card__price">₹{Math.round(Number(price))}</span>
+          <button
+            onClick={handleAdd}
+            disabled={busy}
+            className={`zara-add ${count > 0 ? 'zara-add--done' : ''}`}
+            aria-label={`Add ${name} to cart`}
+          >
+            {busy ? '…' : count > 0 ? (<><Check size={13} strokeWidth={3} /> {count}</>) : (<>ADD <Plus size={12} strokeWidth={3} /></>)}
+          </button>
+        </div>
+        {failed && <span className="zara-card__error">Couldn&apos;t add — try again</span>}
       </div>
     </div>
   )

@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { useAppStore } from '@/store'
 import { CheckoutModal } from './CheckoutModal'
+import { resolveFoodImage } from '@/lib/food-image'
 
 export function CartDrawer() {
   const { cartDrawerOpen, setCartDrawerOpen, cartItems, cartTotal, cartGst, removeCartItem, sessionId } = useAppStore()
@@ -161,8 +162,8 @@ export function CartDrawer() {
                     <div style={{ display: 'flex', gap: '12px', width: '100%', alignItems: 'center' }}>
                       {/* Thumbnail */}
                       <div style={{ width: '56px', height: '56px', borderRadius: '8px', overflow: 'hidden', background: '#F5F0E8', flexShrink: 0 }}>
-                        {item.menuItem?.imageUrl && (
-                          <img src={item.menuItem.imageUrl} alt={item.menuItem.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        {item.menuItem?.name && (
+                          <img src={resolveFoodImage(item.menuItem.name, item.menuItem.category ?? '', item.menuItem.imageUrl, 200)} alt={item.menuItem.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                         )}
                       </div>
                       

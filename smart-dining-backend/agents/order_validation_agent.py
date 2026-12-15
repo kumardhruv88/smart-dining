@@ -1,66 +1,36 @@
-import json
-import logging
-from langchain_core.messages import SystemMessage, HumanMessage
-from langchain_groq import ChatGroq
-from config import GROQ_MODEL, GROQ_API_KEY
-from tools.order_tools import validate_stock
+"""
+Order validation — deterministic by design.
 
-logger = logging.getLogger(__name__)
+Whether an order is valid is a business rule, not an opinion, so no LLM is
+involved (an LLM could say "valid: true" despite real issues).
+"""
+from config import MAX_QTY_PER_ITEM
+from tools.cart_tools import get_cart, normalize_cart_items
+from tools.menu_tools import get_item
 
-VALIDATOR_SYSTEM_PROMPT = """You are an order validator. Check this order for issues.
-Verify: all items available, quantities reasonable (< 20 per item), no empty cart.
-Return JSON: {"valid": bool, "issues": [], "message": str}"""
 
-async def run_order_validation(cart_items: list, session_id: str = None) -> dict:
-    issues = []
-    
+async def run_order_validation(cart_items: list, session_id: str | None = None) -> dict:
     if session_id:
-        from tools.cart_tools import get_cart
-        fetched_cart = await get_cart(session_id)
-        if fetched_cart:
-            cart_items = fetched_cart
+        live = await get_cart(session_id)
+        if live:
+            cart_items = live
+    items = normalize_cart_items(cart_items)
 
-    if not cart_items:
-        issues.append("Cart is empty.")
-    
-    for item in cart_items:
-        qty = item.get("quantity") or item.get("qty", 0)
-        
-        # Handle Next.js nested menuItem format OR direct flat format
-        if "menuItem" in item and isinstance(item["menuItem"], dict):
-            item_id = item["menuItem"].get("id")
-            name = item["menuItem"].get("name", "Unknown item")
-        else:
-            item_id = item.get("menuItemId") or item.get("itemId")
-            name = item.get("name", "Unknown item")
+    issues = []
+    if not items:
+        issues.append("Your cart is empty.")
+    for it in items:
+        if it["quantity"] < 1:
+            issues.append(f"Invalid quantity for {it['name']}.")
+        elif it["quantity"] > MAX_QTY_PER_ITEM:
+            issues.append(f"{it['name']}: max {MAX_QTY_PER_ITEM} per order (you have {it['quantity']}).")
+        menu_item = get_item(it["itemId"])
+        if menu_item is None or not menu_item.isAvailable:
+            issues.append(f"{it['name']} is currently unavailable.")
 
-        if qty > 20:
-            issues.append(f"Quantity for {name} is too high ({qty}).")
-            
-        is_avail = await validate_stock(item_id)
-        if not is_avail:
-            issues.append(f"'{name}' is currently unavailable.")
-            
-    llm = ChatGroq(model=GROQ_MODEL, api_key=GROQ_API_KEY, temperature=0.2, max_tokens=200)
-    messages = [
-        SystemMessage(content=VALIDATOR_SYSTEM_PROMPT),
-        HumanMessage(content=f"Current Cart:\n{json.dumps(cart_items)}\nSystem detected issues:\n{json.dumps(issues)}")
-    ]
-    try:
-        response = await llm.ainvoke(messages)
-        content = str(response.content).strip()
-        
-        if content.startswith("```json"):
-            content = content.replace("```json", "").replace("```", "").strip()
-        elif content.startswith("```"):
-            content = content.replace("```", "").strip()
-            
-        data = json.loads(content)
-        return data
-    except Exception as e:
-        logger.error(f"Order validation LLM failed: {e}")
-        return {
-            "valid": len(issues) == 0,
-            "issues": issues,
-            "message": "Order validation failed." if issues else "Order is valid."
-        }
+    return {
+        "valid": not issues,
+        "issues": issues,
+        "items": items,
+        "message": "Order is valid." if not issues else "Please fix: " + "; ".join(issues),
+    }

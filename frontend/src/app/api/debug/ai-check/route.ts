@@ -7,6 +7,9 @@
 
 import { NextResponse } from "next/server";
 
+// Never prerender: this must report live status, not a build-time snapshot.
+export const dynamic = "force-dynamic";
+
 export async function GET(): Promise<NextResponse> {
   const results: Record<string, unknown> = {
     timestamp: new Date().toISOString(),

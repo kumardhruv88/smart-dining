@@ -16,6 +16,8 @@ import { type NextRequest, NextResponse } from "next/server";
 
 // Opt out of static generation — this is a streaming route
 export const dynamic = "force-dynamic";
+// Allow time for an HF Space cold start before the stream begins.
+export const maxDuration = 60;
 
 interface RouteParams {
   params: { sessionId: string };
@@ -105,6 +107,7 @@ export async function GET(
 
     const upstream = await fetch(upstreamUrl.toString(), {
       headers: { Accept: "text/event-stream" },
+      signal: AbortSignal.timeout(55000),
     });
 
     if (!upstream.ok || !upstream.body) {

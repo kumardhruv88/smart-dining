@@ -1,518 +1,449 @@
-import React, { useState, useRef, useEffect } from 'react'
-import { useAppStore } from '@/store'
-import { SuggestionCard } from './SuggestionCard'
-import { Sparkles, X, Send, Mic } from 'lucide-react'
+'use client'
 
-const QUICK_TAPS = [
-  { label: 'Spicy',        msg: 'Show me spicy popular items' },
-  { label: 'Light',        msg: 'I want something light and low-calorie' },
-  { label: 'Filling',      msg: 'I want a heavy filling main course' },
-  { label: 'Dessert',      msg: 'What desserts do you recommend?' },
-  { label: 'Pairing',      msg: "What drinks go well with what I've ordered?" },
-  { label: 'Best Sellers', msg: 'Show me the best sellers right now' },
-  { label: 'Chef Special', msg: "What's the chef's special today?" },
-  { label: 'Good for Groups', msg: "We're a group, suggest items that work for everyone" },
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { useAppStore } from '@/store'
+import { SuggestionCard, type SuggestionItem } from './SuggestionCard'
+import {
+  ArrowUp, BellRing, ChefHat, Flame, Leaf, Mic, MicOff, Receipt, RotateCcw,
+  ShoppingBag, Sparkles, Timer, Users, X,
+} from 'lucide-react'
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Static content
+// ─────────────────────────────────────────────────────────────────────────────
+
+const STARTERS = [
+  { icon: ChefHat, title: "Chef's bestsellers", sub: 'What everyone orders', msg: 'Show me your bestsellers' },
+  { icon: Leaf, title: 'Veg under ₹300', sub: 'Light on the wallet', msg: 'Veg dishes under 300 rupees' },
+  { icon: Flame, title: 'Something spicy', sub: 'Turn up the heat', msg: 'Suggest something spicy' },
+  { icon: Users, title: 'Order for a group', sub: 'Balanced sharing plan', msg: 'We are 4 people, suggest a meal to share' },
 ]
 
+const SERVICE_ACTIONS = [
+  { icon: BellRing, label: 'Call waiter', msg: 'Please call the waiter' },
+  { icon: Timer, label: 'Track order', msg: 'Where is my order?' },
+  { icon: Receipt, label: 'Ask for bill', msg: 'Can I get the bill?' },
+  { icon: ShoppingBag, label: 'My cart', msg: "What's in my cart?" },
+]
+
+const QUICK_TAPS = [
+  { label: '🌶️ Spicy', msg: 'Show me spicy popular items' },
+  { label: '🥗 Light', msg: 'I want something light' },
+  { label: '🍛 Filling', msg: 'I want a filling main course' },
+  { label: '🍨 Dessert', msg: 'What desserts do you recommend?' },
+  { label: '🥤 Drinks', msg: "What drinks go well with my order?" },
+  { label: '⭐ Bestsellers', msg: 'Show me the bestsellers' },
+  { label: '🌱 Vegan', msg: 'Dairy free and vegan options please' },
+]
+
+type ChatMsg = {
+  id: string
+  sender: 'user' | 'Zara' | string
+  text: string
+  timestamp: Date | string
+  suggestions?: SuggestionItem[]
+  quickReplies?: string[]
+  failed?: boolean
+  retryText?: string
+  pending?: boolean
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Light formatting: bullet lines + **bold**
+// ─────────────────────────────────────────────────────────────────────────────
+
+function renderInline(text: string, key: string) {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g)
+  return parts.map((p, i) =>
+    p.startsWith('**') && p.endsWith('**')
+      ? <strong key={`${key}-${i}`}>{p.slice(2, -2)}</strong>
+      : <React.Fragment key={`${key}-${i}`}>{p}</React.Fragment>
+  )
+}
+
+function FormattedText({ text }: { text: string }) {
+  const lines = text.split('\n')
+  return (
+    <>
+      {lines.map((line, i) => {
+        const trimmed = line.trim()
+        if (!trimmed) return <div key={i} style={{ height: 6 }} />
+        if (/^[•\-*]\s+/.test(trimmed)) {
+          return (
+            <div key={i} className="zara-li">
+              <span className="zara-li__dot" />
+              <span>{renderInline(trimmed.replace(/^[•\-*]\s+/, ''), `l${i}`)}</span>
+            </div>
+          )
+        }
+        if (/^(subtotal|total)\b/i.test(trimmed)) {
+          return <div key={i} className="zara-total">{renderInline(trimmed, `t${i}`)}</div>
+        }
+        return <p key={i} style={{ margin: 0 }}>{renderInline(line, `p${i}`)}</p>
+      })}
+    </>
+  )
+}
+
+function timeLabel(ts: Date | string) {
+  const d = typeof ts === 'string' ? new Date(ts) : ts
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Component
+// ─────────────────────────────────────────────────────────────────────────────
+
 export function ChatDrawer() {
-  const { isChatOpen, setChatOpen, sessionId, tableId, setCart, chatMessages, addChatMessage, updateChatMessage } = useAppStore()
+  const {
+    isChatOpen, setChatOpen, sessionId, tableId, setCart, chatMessages,
+    addChatMessage, patchChatMessage, clearChat, addToast,
+  } = useAppStore()
+  const messages = chatMessages as ChatMsg[]
+
   const [input, setInput] = useState('')
-  const [isTyping, setIsTyping] = useState(false)
-  const scrollRef = useRef<HTMLDivElement>(null)
-
+  const [isBusy, setIsBusy] = useState(false)
   const [isListening, setIsListening] = useState(false)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   const recognitionRef = useRef<any>(null)
+  const greetedRef = useRef(false)
 
+  // ── Voice input (Web Speech API; Indian English understands Hinglish best) ──
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
-      if (SpeechRecognition) {
-        const rec = new SpeechRecognition()
-        rec.continuous = false
-        rec.interimResults = false
-        rec.lang = 'en-US'
-
-        rec.onstart = () => {
-          setIsListening(true)
-        }
-
-        rec.onresult = (event: any) => {
-          const transcript = event.results[0][0].transcript
-          setInput((prev) => {
-            const separator = prev.trim() ? ' ' : ''
-            return prev + separator + transcript
-          })
-        }
-
-        rec.onerror = (e: any) => {
-          console.error('Speech recognition error', e)
-          setIsListening(false)
-        }
-
-        rec.onend = () => {
-          setIsListening(false)
-        }
-
-        recognitionRef.current = rec
-      }
+    if (typeof window === 'undefined') return
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+    if (!SR) return
+    const rec = new SR()
+    rec.continuous = false
+    rec.interimResults = false
+    rec.lang = 'en-IN'
+    rec.onstart = () => setIsListening(true)
+    rec.onresult = (e: any) => {
+      const transcript = e.results[0][0].transcript
+      setInput((prev) => (prev.trim() ? prev + ' ' : '') + transcript)
     }
+    rec.onerror = () => setIsListening(false)
+    rec.onend = () => setIsListening(false)
+    recognitionRef.current = rec
   }, [])
 
-  const toggleListening = () => {
-    if (!recognitionRef.current) {
-      alert('Speech recognition is not supported in this browser. Please try Chrome or Safari.')
+  // ── Autoscroll ──
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' })
+  }, [chatMessages, isBusy])
+
+  // ── Esc to close, focus input on open ──
+  useEffect(() => {
+    if (!isChatOpen) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setChatOpen(false) }
+    window.addEventListener('keydown', onKey)
+    setTimeout(() => inputRef.current?.focus(), 250)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [isChatOpen, setChatOpen])
+
+  // ── Auto-grow textarea ──
+  useEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.style.height = '0px'
+    el.style.height = Math.min(el.scrollHeight, 112) + 'px'
+  }, [input])
+
+  const refreshCart = useCallback(async () => {
+    if (!sessionId) return
+    try {
+      const r = await fetch(`/api/session/${sessionId}/cart`)
+      const data = await r.json()
+      if (data?.items) setCart(data.items, data.total ?? 0, data.gst ?? 0)
+    } catch { /* non-fatal */ }
+  }, [sessionId, setCart])
+
+  const handleAction = useCallback((action: string) => {
+    if (action === 'cart_updated') {
+      refreshCart()
+    } else if (action.startsWith('call_waiter')) {
+      addToast(action.endsWith('bill') ? 'Bill requested — staff are on the way 🧾' : 'Staff notified — someone is coming 🙋', 'success')
+    } else if (action.startsWith('redirect:')) {
+      const url = action.slice('redirect:'.length)
+      setTimeout(() => { window.location.href = url }, 2200)
+    }
+  }, [refreshCart, addToast])
+
+  const send = useCallback(async (text: string, opts: { hidden?: boolean; retryOf?: string } = {}) => {
+    const message = text.trim()
+    if (!message || isBusy) return
+    if (!sessionId) {
+      addToast('Still connecting to your table — try again in a second.', 'warning')
       return
     }
 
-    if (isListening) {
-      recognitionRef.current.stop()
-    } else {
-      recognitionRef.current.start()
-    }
-  }
-
-  useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight
-    }
-  }, [chatMessages, isTyping])
-
-  useEffect(() => {
-    if (isChatOpen && chatMessages.length === 0) {
-      handleSend('Hello, I just joined the table!', true)
-    }
-  }, [isChatOpen, chatMessages.length])
-
-  const handleClose = () => setChatOpen(false)
-
-  const handleSend = async (text: string, isHidden: boolean = false) => {
-    if (!text.trim() || !sessionId) return
-    if (!isHidden) {
-      const newMsg = { id: Date.now().toString(), sender: 'user', text, timestamp: new Date() }
-      addChatMessage(newMsg)
+    if (opts.retryOf) patchChatMessage(opts.retryOf, { failed: false, text: '', pending: true })
+    if (!opts.hidden && !opts.retryOf) {
+      addChatMessage({ id: `u_${Date.now()}`, sender: 'user', text: message, timestamp: new Date() })
     }
     setInput('')
-    setIsTyping(true)
+    setIsBusy(true)
 
-    const zaraId = 'zara_' + Date.now().toString()
-    addChatMessage({ id: zaraId, sender: 'Zara', text: '', suggestions: [], timestamp: new Date() })
+    const zaraId = opts.retryOf ?? `z_${Date.now()}`
+    if (!opts.retryOf) {
+      addChatMessage({ id: zaraId, sender: 'Zara', text: '', suggestions: [], timestamp: new Date(), pending: true })
+    }
+
+    let fullText = ''
+    let suggestions: SuggestionItem[] = []
+    let quickReplies: string[] = []
+    let action = ''
+
+    const applyMeta = (meta: any) => {
+      if (!meta) return
+      if (Array.isArray(meta.suggestions)) suggestions = meta.suggestions
+      if (Array.isArray(meta.quickReplies)) quickReplies = meta.quickReplies
+      if (meta.action) action = meta.action
+      if (meta.clearCart) setCart([], 0, 0)
+    }
 
     try {
-      const url = `/api/session/${sessionId}/ai/stream?message=${encodeURIComponent(text)}`
-      const res = await fetch(url, { method: 'GET' })
-
-      if (!res.ok || !res.body) {
-        throw new Error("Stream connection failed")
-      }
+      const res = await fetch(`/api/session/${sessionId}/ai/stream?message=${encodeURIComponent(message)}`)
+      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
 
       const reader = res.body.getReader()
       const decoder = new TextDecoder()
-      let fullMessage = ""
-      let suggestions: any[] = []
-      let action = ""
-      let buffer = ""
+      let buffer = ''
+      let done = false
 
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        
+      while (!done) {
+        const chunk = await reader.read()
+        if (chunk.done) break
+        buffer += decoder.decode(chunk.value, { stream: true })
+
         let boundary = buffer.indexOf('\n\n')
         while (boundary !== -1) {
-          const chunk = buffer.slice(0, boundary)
+          const event = buffer.slice(0, boundary)
           buffer = buffer.slice(boundary + 2)
-          
-          if (chunk.startsWith('data: ')) {
-            const dataStr = chunk.replace('data: ', '').trim()
-            if (dataStr === '[DONE]') break
-            try {
-              const parsed = JSON.parse(dataStr)
-              if (typeof parsed === 'string') {
-                if (parsed.includes('__json_meta')) {
-                  const meta = JSON.parse(parsed)
-                  if (meta.__json_meta) {
-                    if (meta.__json_meta.suggestions) suggestions = meta.__json_meta.suggestions
-                    if (meta.__json_meta.action) action = meta.__json_meta.action
-                    if (meta.__json_meta.clearCart) setCart([], 0, 0)
-                  }
-                } else if (parsed.includes('{"message":')) {
-                  const obj = JSON.parse(parsed)
-                  if (obj.message) fullMessage += obj.message
-                  if (obj.suggestions) suggestions = obj.suggestions
-                } else {
-                  fullMessage += parsed
-                }
-              } else if (typeof parsed === 'object') {
-                  if (parsed.__json_meta) {
-                    if (parsed.__json_meta.suggestions) suggestions = parsed.__json_meta.suggestions
-                    if (parsed.__json_meta.action) action = parsed.__json_meta.action
-                    if (parsed.__json_meta.clearCart) setCart([], 0, 0)
-                  } else if (parsed.message) {
-                    fullMessage += parsed.message
-                    if (parsed.suggestions) suggestions = parsed.suggestions
-                  }
-              }
-              updateChatMessage(zaraId, fullMessage.trim(), suggestions)
-            } catch (e) {
-              // silent ignore for parse errors
-            }
-          }
           boundary = buffer.indexOf('\n\n')
+          if (!event.startsWith('data: ')) continue
+
+          const payload = event.slice(6).trim()
+          if (payload === '[DONE]') { done = true; break }
+          try {
+            const parsed = JSON.parse(payload)
+            if (typeof parsed === 'string' && parsed.includes('__json_meta')) {
+              applyMeta(JSON.parse(parsed).__json_meta)
+            } else if (typeof parsed === 'string' && parsed.startsWith('{"message"')) {
+              const obj = JSON.parse(parsed)
+              fullText += obj.message ?? ''
+              if (obj.suggestions) suggestions = obj.suggestions
+            } else if (typeof parsed === 'string') {
+              fullText += parsed
+            } else if (parsed?.__json_meta) {
+              applyMeta(parsed.__json_meta)
+            }
+            patchChatMessage(zaraId, { text: fullText.trimStart(), suggestions, quickReplies, pending: false })
+          } catch { /* ignore partial frames */ }
         }
       }
 
-      if (action && action.startsWith('redirect:')) {
-        const redirectUrl = action.replace('redirect:', '')
-        setTimeout(() => { window.location.href = redirectUrl }, 2000)
-      }
+      if (!fullText.trim()) throw new Error('Empty reply')
+      if (action) handleAction(action)
     } catch (err) {
-      console.error('[AI Chat fetch error]', err)
-      updateChatMessage(zaraId, "Sorry, I couldn't reach the AI service. Please try again!", [])
-    } finally {
-      setIsTyping(false)
-    }
-  }
-
-
-  const handleAddSuggestion = async (item: any) => {
-    try {
-      const displayName = sessionStorage.getItem('displayName') || 'User'
-      
-      // Optimistic UI update
-      useAppStore.getState().addCartItem({
-        quantity: 1,
-        addedBy: displayName,
-        menuItem: {
-          id: item.itemId,
-          name: item.name,
-          price: item.price,
-          imageUrl: item.imageUrl
-        }
+      console.error('[Zara] chat failed', err)
+      patchChatMessage(zaraId, {
+        text: "I couldn't reach the kitchen brain just now. Tap retry, or keep ordering from the menu.",
+        failed: true, retryText: message, pending: false,
       })
+    } finally {
+      setIsBusy(false)
+    }
+  }, [isBusy, sessionId, addChatMessage, patchChatMessage, addToast, setCart, handleAction])
 
-      const res = await fetch(`/api/session/${sessionId ?? ''}/cart`, {
+  // ── Greeting on first open ──
+  useEffect(() => {
+    if (isChatOpen && sessionId && chatMessages.length === 0 && !greetedRef.current) {
+      greetedRef.current = true
+      send('hi', { hidden: true })
+    }
+  }, [isChatOpen, sessionId, chatMessages.length, send])
+
+  const handleAddSuggestion = useCallback(async (item: SuggestionItem) => {
+    if (!sessionId) return false
+    const displayName = (typeof window !== 'undefined' && sessionStorage.getItem('displayName')) || 'Guest'
+    try {
+      const res = await fetch(`/api/session/${sessionId}/cart`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ menuItemId: item.itemId, quantity: 1, addedBy: displayName }),
       })
-      if (!res.ok) throw new Error('Failed')
+      if (!res.ok) throw new Error('add failed')
+      useAppStore.getState().addCartItem({
+        quantity: 1, addedBy: displayName,
+        menuItem: { id: item.itemId, name: item.name, price: Number(item.price), imageUrl: item.imageUrl },
+      })
+      addToast(`${item.name} added to cart`, 'success', 2000)
       return true
-    } catch { 
-      // Rollback is complex here without knowing previous state, but returning false is handled.
-      return false 
+    } catch {
+      return false
     }
+  }, [sessionId, addToast])
+
+  const resetChat = () => {
+    greetedRef.current = false
+    clearChat()
+  }
+
+  const toggleListening = () => {
+    if (!recognitionRef.current) {
+      addToast('Voice input works in Chrome, Edge and Safari.', 'info')
+      return
+    }
+    if (isListening) recognitionRef.current.stop()
+    else recognitionRef.current.start()
   }
 
   if (!isChatOpen) return null
 
-  return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 110, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
-      {/* Backdrop */}
-      <div
-        style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(4px)' }}
-        onClick={handleClose}
-      />
+  const visible = messages.filter((m) => !(m.sender === 'Zara' && !m.text && !m.pending))
+  const lastZara = [...visible].reverse().find((m) => m.sender !== 'user')
+  const userCount = visible.filter((m) => m.sender === 'user').length
+  const showWelcome = userCount === 0
 
-      {/* Drawer panel — warm cream minimalist theme */}
-      <div
-        className="animate-in zoom-in duration-300"
-        style={{
-          position: 'relative',
-          width: '90vw',
-          minWidth: '380px',
-          maxWidth: '480px',
-          height: '75vh',
-          minHeight: '500px',
-          maxHeight: '680px',
-          display: 'flex',
-          flexDirection: 'column',
-          background: '#FAF7F2',
-          borderRadius: '20px',
-          boxShadow: '0 8px 40px rgba(0,0,0,0.18)',
-          border: '1px solid #E8DCC8',
-          overflow: 'hidden',
-          zIndex: 1,
-        }}
-      >
+  return (
+    <div className="zara-root" role="dialog" aria-modal="true" aria-label="Chat with Zara">
+      <div className="zara-backdrop" onClick={() => setChatOpen(false)} />
+
+      <section className="zara-panel">
         {/* Header */}
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          height: '52px',
-          padding: '0 16px',
-          borderBottom: '1px solid #F0EAE0',
-          background: '#ffffff',
-          flexShrink: 0,
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-            {/* Minimalist AI Avatar */}
-            <div style={{
-              width: '44px',
-              height: '44px', 
-              borderRadius: '50%',
-              background: '#E8650A',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: 'white',
-              fontSize: '22px',
-              fontWeight: '700',
-              fontFamily: 'var(--font-serif)',
-            }}>Z</div>
-            <div style={{ display: 'flex', flexDirection: 'column' }}>
-              <h2 style={{ fontFamily: 'var(--font-serif)', color: '#2D1810', fontSize: '14px', fontWeight: '600', lineHeight: '1.2' }}>
-                Zara AI
-              </h2>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginTop: '1px' }}>
-                <div style={{ width: '5px', height: '5px', borderRadius: '50%', background: '#16a34a' }} />
-                <span style={{ fontSize: '11px', color: '#8B7355', fontFamily: 'var(--font-sans)', fontWeight: '500' }}>Dining Assistant</span>
+        <header className="zara-header">
+          <div className="zara-header__id">
+            <div className="zara-avatar zara-avatar--lg"><Sparkles size={20} /></div>
+            <div>
+              <div className="zara-header__name">Zara</div>
+              <div className="zara-header__status">
+                <span className="zara-online" /> AI dining assistant{tableId ? ` · Table ${tableId}` : ''}
               </div>
             </div>
           </div>
-          <button
-            onClick={handleClose}
-            style={{
-              width: '28px', height: '28px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
-              background: 'transparent', border: '1px solid #D4C4A8',
-              color: '#2D1810', cursor: 'pointer', transition: 'all 0.2s',
-            }}
-            onMouseEnter={e => {
-              const b = e.currentTarget as HTMLButtonElement
-              b.style.background = '#E8DCC8'
-              b.style.borderColor = '#C4B498'
-            }}
-            onMouseLeave={e => {
-              const b = e.currentTarget as HTMLButtonElement
-              b.style.background = 'transparent'
-              b.style.borderColor = '#D4C4A8'
-            }}
-          >
-            <X style={{ width: '14px', height: '14px' }} />
-          </button>
-        </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button className="zara-icon-btn" onClick={resetChat} title="New conversation" aria-label="New conversation">
+              <RotateCcw size={16} />
+            </button>
+            <button className="zara-icon-btn" onClick={() => setChatOpen(false)} title="Close" aria-label="Close chat">
+              <X size={18} />
+            </button>
+          </div>
+        </header>
 
         {/* Messages */}
-        <div ref={scrollRef} style={{ height: 'calc(70vh - 180px)', overflowY: 'auto', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: '16px', scrollbarWidth: 'thin', scrollbarColor: '#E8DCC8 transparent' }}>
-          <div style={{ textAlign: 'center', fontSize: '10px', color: '#B8A898', letterSpacing: '0.1em', textTransform: 'uppercase', fontFamily: 'var(--font-sans)', fontWeight: '600' }}>
-            Today
-          </div>
-
-          {chatMessages.map(msg => {
-            const isUser = msg.sender === 'user'
-            const isUpsell = msg.isUpsell
-            return (
-              <div key={msg.id} style={{ display: 'flex', flexDirection: 'column', alignItems: isUser ? 'flex-end' : 'flex-start' }}>
-                <div style={{
-                  padding: '12px 16px',
-                  fontSize: '14px',
-                  lineHeight: '1.45',
-                  fontFamily: 'var(--font-sans)',
-                  ...(isUser ? {
-                    background: '#2D1810',
-                    color: '#FAF7F2',
-                    borderRadius: '14px 14px 4px 14px',
-                    maxWidth: '80%',
-                  } : isUpsell ? {
-                    background: '#FDF8F5',
-                    border: '1px solid #E8DCC8',
-                    color: '#D4580A',
-                    borderRadius: '14px 14px 14px 4px',
-                    maxWidth: '80%',
-                  } : {
-                    background: '#ffffff',
-                    border: '1px solid #E8DCC8',
-                    color: '#2D1810',
-                    borderRadius: '14px 14px 14px 4px',
-                    maxWidth: '80%',
-                  }),
-                }}>
-                  <p style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{msg.text}</p>
-                </div>
-
-                {msg.suggestions && msg.suggestions.length > 0 && (
-                  <div style={{ marginTop: '12px', display: 'flex', overflowX: 'auto', gap: '12px', paddingBottom: '6px', width: '100%' }} className="no-scrollbar">
-                    {msg.suggestions.map((s: any) => (
-                      <SuggestionCard key={s.itemId} {...s} onAdd={handleAddSuggestion} />
-                    ))}
-                  </div>
-                )}
-
-                <span style={{ fontSize: '10px', color: '#B8A898', marginTop: '2px', padding: '0 4px', fontFamily: 'var(--font-sans)' }}>
-                  {msg.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                </span>
+        <div ref={scrollRef} className="zara-scroll">
+          {showWelcome && (
+            <div className="zara-welcome">
+              <div className="zara-welcome__hero">
+                <div className="zara-welcome__eyebrow">Your table assistant</div>
+                <h3>Hungry? Let&apos;s find your perfect meal.</h3>
+                <p>Ask in English or Hinglish — “kuch spicy dikhao”, “2 butter naan add karo”, or tap below.</p>
               </div>
-            )
-          })}
-
-          {isTyping && (
-            <div style={{ display: 'flex', alignItems: 'flex-start' }}>
-              <div style={{
-                background: '#ffffff',
-                border: '1px solid #E8DCC8',
-                borderRadius: '14px 14px 14px 4px',
-                padding: '12px',
-                display: 'flex',
-                gap: '6px',
-                boxShadow: '0 4px 12px rgba(0,0,0,0.03)',
-              }}>
-                {[0, 0.2, 0.4].map((delay, i) => (
-                  <div key={i} style={{
-                    width: '6px', height: '6px', borderRadius: '50%',
-                    background: '#E8650A',
-                    animation: `floatY 0.8s ${delay}s ease-in-out infinite`,
-                  }} />
+              <div className="zara-starters">
+                {STARTERS.map(({ icon: Icon, title, sub, msg }) => (
+                  <button key={title} className="zara-starter" onClick={() => send(msg)} disabled={isBusy}>
+                    <span className="zara-starter__icon"><Icon size={18} /></span>
+                    <span className="zara-starter__title">{title}</span>
+                    <span className="zara-starter__sub">{sub}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="zara-services">
+                {SERVICE_ACTIONS.map(({ icon: Icon, label, msg }) => (
+                  <button key={label} className="zara-service" onClick={() => send(msg)} disabled={isBusy}>
+                    <Icon size={15} /> {label}
+                  </button>
                 ))}
               </div>
             </div>
           )}
+
+          {visible.map((msg) => {
+            const isUser = msg.sender === 'user'
+            if (msg.pending && !msg.text) {
+              return (
+                <div key={msg.id} className="zara-row">
+                  <div className="zara-avatar"><Sparkles size={13} /></div>
+                  <div className="zara-bubble zara-bubble--bot zara-typing" aria-label="Zara is typing">
+                    <span /><span /><span />
+                  </div>
+                </div>
+              )
+            }
+            return (
+              <div key={msg.id} className={`zara-row ${isUser ? 'zara-row--user' : ''}`}>
+                {!isUser && <div className="zara-avatar"><Sparkles size={13} /></div>}
+                <div className="zara-col">
+                  <div className={`zara-bubble ${isUser ? 'zara-bubble--user' : 'zara-bubble--bot'} ${msg.failed ? 'zara-bubble--error' : ''}`}>
+                    <FormattedText text={msg.text} />
+                    {msg.failed && msg.retryText && (
+                      <button className="zara-retry" onClick={() => send(msg.retryText!, { retryOf: msg.id })} disabled={isBusy}>
+                        <RotateCcw size={12} /> Retry
+                      </button>
+                    )}
+                  </div>
+
+                  {!!msg.suggestions?.length && (
+                    <div className="zara-cards no-scrollbar">
+                      {msg.suggestions.map((s) => (
+                        <SuggestionCard key={s.itemId} {...s} onAdd={handleAddSuggestion} />
+                      ))}
+                    </div>
+                  )}
+
+                  {msg === lastZara && !!msg.quickReplies?.length && !isBusy && (
+                    <div className="zara-replies">
+                      {msg.quickReplies.map((q) => (
+                        <button key={q} className="zara-chip zara-chip--accent" onClick={() => send(q)}>{q}</button>
+                      ))}
+                    </div>
+                  )}
+
+                  <span className={`zara-time ${isUser ? 'zara-time--right' : ''}`}>{timeLabel(msg.timestamp)}</span>
+                </div>
+              </div>
+            )
+          })}
         </div>
 
-        {/* Input area */}
-        <div style={{ background: '#ffffff', borderTop: '1px solid #E8DCC8', paddingBottom: 'env(safe-area-inset-bottom)', flexShrink: 0 }}>
-          {/* Quick taps */}
-          <div style={{ display: 'flex', overflowX: 'auto', gap: '6px', padding: '6px 12px', borderBottom: '1px solid #E8DCC8' }} className="no-scrollbar">
-            {QUICK_TAPS.map((qt, i) => (
-              <button
-                key={i}
-                onClick={() => handleSend(qt.msg)}
-                style={{
-                  whiteSpace: 'nowrap',
-                  height: '32px',
-                  padding: '0 12px',
-                  borderRadius: '16px',
-                  fontSize: '13px',
-                  fontWeight: '600',
-                  background: '#FAF7F2',
-                  border: '1px solid #D4C4A8',
-                  color: '#5C4A35',
-                  cursor: 'pointer',
-                  transition: 'all 0.2s ease',
-                  fontFamily: 'var(--font-sans)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-                onMouseEnter={e => {
-                  const b = e.currentTarget as HTMLButtonElement
-                  b.style.borderColor = '#E8650A'
-                  b.style.color = '#E8650A'
-                }}
-                onMouseLeave={e => {
-                  const b = e.currentTarget as HTMLButtonElement
-                  b.style.borderColor = '#D4C4A8'
-                  b.style.color = '#5C4A35'
-                }}
-              >
+        {/* Composer */}
+        <footer className="zara-composer">
+          <div className="zara-taps no-scrollbar">
+            {QUICK_TAPS.map((qt) => (
+              <button key={qt.label} className="zara-chip" onClick={() => send(qt.msg)} disabled={isBusy}>
                 {qt.label}
               </button>
             ))}
           </div>
-
-          {/* Text input */}
-          <div style={{ padding: '10px 12px', display: 'flex', gap: '8px', alignItems: 'center', background: '#ffffff' }}>
+          <form
+            className="zara-inputbar"
+            onSubmit={(e) => { e.preventDefault(); send(input) }}
+          >
             <textarea
+              ref={inputRef}
               value={input}
-              onChange={e => setInput(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(input) }
-              }}
-              placeholder="Ask Zara anything…"
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(input) } }}
+              placeholder={isListening ? 'Listening…' : 'Ask Zara — “paneer under ₹300”'}
               maxLength={500}
               rows={1}
-              style={{
-                flex: 1,
-                background: '#FAF7F2',
-                border: '1.5px solid #D4C4A8',
-                borderRadius: '24px',
-                padding: '14px 16px',
-                color: '#2D1810',
-                fontSize: '14px',
-                resize: 'none',
-                outline: 'none',
-                height: '48px',
-                minHeight: '48px',
-                maxHeight: '100px',
-                fontFamily: 'var(--font-sans)',
-                transition: 'border-color 0.2s',
-                lineHeight: '1.4',
-              }}
-              onFocus={e => {
-                e.target.style.borderColor = '#E8650A'
-              }}
-              onBlur={e => {
-                e.target.style.borderColor = '#D4C4A8'
-              }}
+              aria-label="Message Zara"
             />
-            {/* Microphone button */}
-            <button
-              onClick={toggleListening}
-              style={{
-                width: '32px',
-                height: '32px',
-                borderRadius: '50%',
-                background: isListening ? '#ef4444' : '#FAF7F2',
-                border: '1px solid #D4C4A8',
-                color: isListening ? '#ffffff' : '#5C4A35',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-                transition: 'all 0.2s',
-              }}
-              onMouseEnter={e => {
-                if (!isListening) {
-                  (e.currentTarget as HTMLButtonElement).style.background = '#E8DCC8'
-                }
-              }}
-              onMouseLeave={e => {
-                if (!isListening) {
-                  (e.currentTarget as HTMLButtonElement).style.background = '#FAF7F2'
-                }
-              }}
-              title={isListening ? 'Stop listening' : 'Start speaking'}
-            >
-              <Mic style={{ width: '15px', height: '15px' }} />
+            <button type="button" onClick={toggleListening}
+                    className={`zara-icon-btn ${isListening ? 'zara-icon-btn--live' : ''}`}
+                    aria-label={isListening ? 'Stop voice input' : 'Voice input'}>
+              {isListening ? <MicOff size={17} /> : <Mic size={17} />}
             </button>
-
-            {/* Send button (upward arrow) */}
-            <button
-              onClick={() => handleSend(input)}
-              disabled={!input.trim()}
-              style={{
-                width: '32px',
-                height: '32px',
-                borderRadius: '50%',
-                background: '#E8650A',
-                border: 'none',
-                color: '#ffffff',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-                opacity: input.trim() ? 1 : 0.5,
-                transition: 'all 0.2s',
-              }}
-              onMouseEnter={e => {
-                if (input.trim()) {
-                  (e.currentTarget as HTMLButtonElement).style.background = '#D4580A'
-                  ;(e.currentTarget as HTMLButtonElement).style.transform = 'translateY(-1px)'
-                }
-              }}
-              onMouseLeave={e => {
-                if (input.trim()) {
-                  (e.currentTarget as HTMLButtonElement).style.background = '#E8650A'
-                  ;(e.currentTarget as HTMLButtonElement).style.transform = 'translateY(0)'
-                }
-              }}
-            >
-              <span style={{ marginLeft: '1px', fontSize: '15px', fontWeight: 'bold', lineHeight: '1' }}>↑</span>
+            <button type="submit" className="zara-send" disabled={!input.trim() || isBusy} aria-label="Send">
+              <ArrowUp size={18} strokeWidth={2.5} />
             </button>
-          </div>
-        </div>
-      </div>
+          </form>
+          <div className="zara-disclaimer">Zara can make mistakes — check allergens with staff.</div>
+        </footer>
+      </section>
     </div>
   )
 }

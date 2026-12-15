@@ -1,84 +1,75 @@
-import httpx
+"""Cart operations against the Next.js API (source of truth for carts)."""
 import logging
-from config import NEXT_PUBLIC_APP_URL
+
+import httpx
+
+from config import HTTP_TIMEOUT_SECONDS, NEXT_PUBLIC_APP_URL, internal_headers
 
 logger = logging.getLogger(__name__)
 
+
+def _client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(timeout=HTTP_TIMEOUT_SECONDS, headers=internal_headers())
+
+
+def normalize_cart_items(items: list) -> list[dict]:
+    """Accept Next.js nested ({menuItem:{...}}) or flat cart shapes → flat dicts."""
+    out = []
+    for item in items or []:
+        nested = item.get("menuItem") if isinstance(item.get("menuItem"), dict) else {}
+        qty = item.get("quantity") or item.get("qty") or 1
+        out.append({
+            "cartItemId": item.get("id") if nested else item.get("cartItemId"),
+            "itemId": str(item.get("menuItemId") or item.get("itemId") or nested.get("id") or ""),
+            "name": nested.get("name") or item.get("name") or "Item",
+            "price": float(nested.get("price") or item.get("price") or 0),
+            "quantity": int(qty),
+            "addedBy": item.get("addedBy"),
+        })
+    return out
+
+
 async def get_cart(session_id: str) -> list:
+    """Raw cart items from Next.js ([] on failure)."""
     try:
-        async with httpx.AsyncClient() as client:
-            resp = await client.get(
-                f"{NEXT_PUBLIC_APP_URL}/api/session/{session_id}/cart",
-                headers={"x-internal-request": "true"}
-            )
+        async with _client() as client:
+            resp = await client.get(f"{NEXT_PUBLIC_APP_URL}/api/session/{session_id}/cart")
             if resp.status_code == 200:
                 data = resp.json()
-                if "cart" in data and isinstance(data["cart"], dict):
+                if isinstance(data.get("cart"), dict):
                     return data["cart"].get("items", [])
                 return data.get("items", [])
+            logger.warning(f"get_cart → HTTP {resp.status_code}")
     except Exception as e:
-        logger.error(f"Failed to get cart: {e}")
+        logger.error(f"Failed to get cart: {e!r}")
     return []
 
-async def add_to_cart(session_id: str, item_id: str, quantity: int = 1, added_by: str = "Zara") -> bool:
+
+async def add_to_cart(session_id: str, item_id: str, quantity: int = 1, added_by: str = "Zara") -> tuple[bool, str]:
     try:
-        async with httpx.AsyncClient() as client:
+        async with _client() as client:
             resp = await client.post(
                 f"{NEXT_PUBLIC_APP_URL}/api/session/{session_id}/cart",
                 json={"menuItemId": item_id, "quantity": quantity, "addedBy": added_by},
-                headers={"x-internal-request": "true"}
             )
-            return resp.status_code == 200 or resp.status_code == 201
+            if resp.status_code in (200, 201):
+                return True, ""
+            try:
+                err = resp.json().get("error", "")
+            except Exception:
+                err = ""
+            logger.warning(f"add_to_cart → HTTP {resp.status_code} {err}")
+            return False, err or f"HTTP {resp.status_code}"
     except Exception as e:
-        logger.error(f"Failed to add to cart: {e}")
-        return False
+        logger.error(f"Failed to add to cart: {e!r}")
+        return False, "connection"
 
-async def add_to_cart_by_name(
-    item_name: str, 
-    session_id: str, 
-    table_id: str
-) -> dict:
-    from tools.menu_tools import MENU_CACHE
-    if not item_name:
-        return {"success": False, "message": "Item name is required."}
 
-    # Search menu for item
-    menu_items = MENU_CACHE
-    item = next(
-        (i for i in menu_items 
-         if item_name.lower() in i.name.lower()),
-        None
-    )
-    if not item:
-        return {"success": False, 
-                "message": f"Couldn't find {item_name} on the menu."}
-    
-    # Call Next.js cart API
+async def remove_from_cart(session_id: str, cart_item_id: str) -> bool:
     try:
-        async with httpx.AsyncClient() as client:
-            response = await client.post(
-                f"{NEXT_PUBLIC_APP_URL}/api/session/{session_id}/cart",
-                json={
-                    "menuItemId": item.id,
-                    "quantity": 1,
-                    "addedBy": "Zara"
-                },
-                headers={"x-internal-request": "true"}
-            )
-            if response.status_code == 200 or response.status_code == 201:
-                return {
-                    "success": True,
-                    "message": f"Added {item.name} to your cart!",
-                    "item": item
-                }
-            else:
-                return {
-                    "success": False,
-                    "message": f"Could not add {item.name} to cart. API returned {response.status_code}."
-                }
+        async with _client() as client:
+            resp = await client.delete(f"{NEXT_PUBLIC_APP_URL}/api/session/{session_id}/cart/{cart_item_id}")
+            return resp.status_code in (200, 204)
     except Exception as e:
-        logger.error(f"Failed to add to cart by name: {e}")
-        return {
-            "success": False,
-            "message": f"Failed to add {item.name} to cart due to connection issue."
-        }
+        logger.error(f"Failed to remove from cart: {e!r}")
+        return False

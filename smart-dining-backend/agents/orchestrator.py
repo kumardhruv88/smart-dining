@@ -1,484 +1,409 @@
+"""
+Orchestrator — the single conversational pipeline used by /chat and /stream.
+
+    message
+      │
+      ▼
+  [1] Input guardrails ── blocked? → safe canned reply
+      │
+  [2] Context: cart (normalised), session memory, history
+      │
+  [3] NLU (rules → LLM)  →  intent resolution (fix ambiguous intents)
+      │
+  [4] Route to agent / tool handler
+      │
+  [5] Output guardrails (grounding, diet safety, PII, leak checks)
+      │
+  [6] Persist memory (history, preferences, sentiment) in background
+      │
+      ▼
+  ChatResponse
+
+Transactional steps (cart, checkout, OTP, order) use deterministic templates —
+the LLM is reserved for open-ended language (NLU, recommendations, greeting).
+"""
 import asyncio
 import logging
-from langchain_core.messages import SystemMessage, HumanMessage
-from langchain_groq import ChatGroq
-from config import GROQ_MODEL, GROQ_API_KEY
+import time
+import uuid
+from dataclasses import dataclass, field
 
-from models.schemas import ChatRequest, ChatResponse
-from agents.nlu_agent import run_nlu
-from agents.greeter_agent import run_greeter
-from agents.recommendation_agent import run_recommendation
-from agents.upsell_agent import check_upsell_triggers
-from agents.group_coordinator_agent import run_group_coordinator
-from agents.sentiment_agent import monitor_sentiment
-from agents.order_validation_agent import run_order_validation
 from agents.context_memory_agent import update_context
-from memory.session_memory import SessionMemory
-from tools.cart_tools import add_to_cart
+from agents.greeter_agent import run_greeter
+from agents.group_coordinator_agent import run_group_coordinator
+from agents.nlu_agent import run_nlu
+from agents.order_validation_agent import run_order_validation
+from agents.recommendation_agent import run_recommendation
+from agents.sentiment_agent import monitor_sentiment
+from agents.upsell_agent import check_upsell_triggers
+from config import RESTAURANT_NAME
+from guardrails.input_guard import check_input, mask_phone, redact
+from guardrails.output_guard import guard_output
+from memory.session_memory import SessionMemory, format_history
+from models.schemas import ChatRequest, ChatResponse, NLUResult, Suggestion
+from tools import menu_tools
+from tools.cart_tools import add_to_cart, get_cart, normalize_cart_items, remove_from_cart
+from tools.checkout_tools import get_order_status, place_order_via_chat, send_otp_via_chat, verify_otp_via_chat
 
 logger = logging.getLogger(__name__)
+_background: set = set()
+
+
+def _spawn(coro) -> None:
+    """Fire-and-forget with a strong reference so the task isn't GC'd mid-flight."""
+    task = asyncio.create_task(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Copy (English / Hinglish)
+# ─────────────────────────────────────────────────────────────────────────────
+
+COPY = {
+    "added": {"english": "Added {qty}× {name} to your cart ✅", "hinglish": "{qty}× {name} cart mein add kar diya ✅"},
+    "already": {"english": "{name} is already in your cart — I've bumped it to {qty}.", "hinglish": "{name} pehle se cart mein hai — quantity {qty} kar di."},
+    "not_found": {"english": "I couldn't find \"{name}\" on our menu. Did you mean one of these?", "hinglish": "\"{name}\" menu mein nahi mila. Inme se koi chahiye?"},
+    "add_failed": {"english": "I couldn't add {name} right now — please tap ＋ on the menu card instead.", "hinglish": "{name} abhi add nahi ho paya — menu card pe ＋ dabao."},
+    "removed": {"english": "Removed {name} from your cart.", "hinglish": "{name} cart se hata diya."},
+    "not_in_cart": {"english": "{name} isn't in your cart.", "hinglish": "{name} cart mein nahi hai."},
+    "cart_empty": {"english": "Your cart is empty. Want some suggestions?", "hinglish": "Cart abhi khaali hai. Kuch suggest karun?"},
+    "cart_view": {"english": "Here's your cart:\n{summary}", "hinglish": "Aapka cart:\n{summary}"},
+    "ask_phone": {"english": "Here's your order:\n{summary}\n\nShare your 10-digit mobile number and I'll send an OTP to confirm.",
+                  "hinglish": "Aapka order:\n{summary}\n\nConfirm karne ke liye apna 10-digit mobile number bhejo, OTP aayega."},
+    "otp_sent": {"english": "OTP sent to {phone} 📲 — type the code here to place your order.", "hinglish": "{phone} pe OTP bhej diya 📲 — code yahan type karo."},
+    "otp_failed": {"english": "I couldn't send an OTP: {reason}", "hinglish": "OTP nahi bhej paaye: {reason}"},
+    "need_phone": {"english": "Please share your mobile number first so I can send you an OTP.", "hinglish": "Pehle apna mobile number bhejo, phir OTP aayega."},
+    "order_ok": {"english": "🎉 Order #{short} confirmed! Estimated time: ~{wait} min. Taking you to your order summary…",
+                 "hinglish": "🎉 Order #{short} confirm ho gaya! Lagbhag {wait} min. Order summary khol rahi hoon…"},
+    "traditional": {"english": "Looks like you're checking out from the menu — please finish there 🙂", "hinglish": "Aap menu se checkout kar rahe ho — wahi complete karo 🙂"},
+    "waiter": {"english": "Done! I've let the staff know — someone will be at table {table} shortly 🙋", "hinglish": "Staff ko bata diya — table {table} pe koi abhi aa raha hai 🙋"},
+    "bill": {"english": "I've asked the staff to bring the bill to table {table} 🧾", "hinglish": "Table {table} pe bill bhej rahe hain 🧾"},
+    "no_order": {"english": "You haven't placed an order yet. Want me to help you pick something?", "hinglish": "Abhi tak order nahi hua. Kuch suggest karun?"},
+    "status": {"english": "Your order #{short} is {status}. {eta}", "hinglish": "Aapka order #{short} {status} hai. {eta}"},
+    "frustrated": {"english": "Sorry about that! Let's keep it simple — ", "hinglish": "Sorry yaar! Simple rakhte hain — "},
+}
+
+STATUS_LABELS = {
+    "PENDING": "received by the kitchen", "CONFIRMED": "confirmed", "PREPARING": "being prepared 👨‍🍳",
+    "READY": "ready and on its way 🛎️", "DELIVERED": "served — enjoy your meal!",
+}
+
+
+def t(key: str, lang: str, **kw) -> str:
+    variants = COPY[key]
+    return variants.get(lang, variants["english"]).format(**kw)
+
+
+def cart_summary_text(items: list) -> str:
+    lines = [f"• {i['name']} ×{i['quantity']} — ₹{i['price'] * i['quantity']:.0f}" for i in items]
+    total = sum(i["price"] * i["quantity"] for i in items)
+    return "\n".join(lines) + f"\nSubtotal: ₹{total:.0f} (+ GST)"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Context
+# ─────────────────────────────────────────────────────────────────────────────
+
+@dataclass
+class TurnContext:
+    req: ChatRequest
+    text: str
+    trace_id: str
+    nlu: NLUResult
+    cart: list
+    cart_total: float
+    prefs: dict
+    mem: dict
+    history: list
+    lang: str
+    flags: set = field(default_factory=set)
+
+    @property
+    def cart_ids(self) -> set:
+        return {c["itemId"] for c in self.cart}
+
+
+def _parse_cart(summary) -> tuple[list, float]:
+    if isinstance(summary, dict):
+        items = normalize_cart_items(summary.get("items", []))
+        total = float(summary.get("subtotal") or summary.get("total") or 0)
+    else:
+        items = normalize_cart_items(summary or [])
+        total = 0.0
+    if not total:
+        total = sum(i["price"] * i["quantity"] for i in items)
+    return items, total
+
+
+def resolve_intent(nlu: NLUResult, history: list) -> NLUResult:
+    """Fix ambiguous classifications using simple, auditable rules."""
+    name = (nlu.entities.get("item_name") or "").lower().strip()
+    generic = {"", "this", "it", "item", "this item", "that", "everything", "all", "order", "current_item", "ise", "wahi"}
+    if nlu.intent == "ADD_ITEM" and name in generic:
+        # "add it" → the last dish Zara suggested, else treat as checkout
+        nlu.intent = "CHECKOUT" if nlu.entities.get("also_checkout") or name in {"order", "everything", "all"} else "ADD_ITEM"
+    if nlu.intent == "GREET" and history:
+        nlu.intent = "RECOMMEND"
+    return nlu
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Handlers
+# ─────────────────────────────────────────────────────────────────────────────
+
+async def handle_greet(ctx: TurnContext) -> ChatResponse:
+    return await run_greeter(ctx.text, ctx.lang, ctx.req.timeOfDay, RESTAURANT_NAME)
+
+
+async def handle_recommend(ctx: TurnContext) -> ChatResponse:
+    resp = await run_recommendation(ctx.text, ctx.req.timeOfDay, ctx.prefs, ctx.cart, ctx.lang, ctx.history, RESTAURANT_NAME)
+    if resp.suggestions:
+        await SessionMemory.update(ctx.req.sessionId, "last_suggested", [s.itemId for s in resp.suggestions])
+    if not resp.quickReplies:
+        resp.quickReplies = ["Something lighter", "Make it spicy 🌶️", "What goes with this?"]
+    return resp
+
+
+async def handle_add_item(ctx: TurnContext) -> ChatResponse:
+    sid = ctx.req.sessionId
+    raw_name = (ctx.nlu.entities.get("item_name") or "").strip()
+    qty = int(ctx.nlu.entities.get("quantity") or 1)
+
+    item, confidence = (None, 0.0)
+    if raw_name.lower() in {"", "this", "it", "that", "this item", "current_item", "ise", "wahi"}:
+        last = ctx.mem.get("last_suggested") or []
+        item = menu_tools.get_item(last[0]) if last else None
+        confidence = 1.0 if item else 0.0
+    else:
+        item, confidence = menu_tools.find_item_by_name(raw_name)
+
+    if item is None or confidence < 0.7:
+        candidates = menu_tools.name_candidates(raw_name or ctx.text)
+        return ChatResponse(
+            message=t("not_found", ctx.lang, name=raw_name or ctx.text),
+            suggestions=[Suggestion(itemId=c.id, name=c.name, price=c.price, reason="Closest match", imageUrl=c.imageUrl) for c in candidates],
+            agentUsed="cart_agent",
+        )
+
+    existing = next((c for c in ctx.cart if c["itemId"] == item.id), None)
+    ok, _err = await add_to_cart(sid, item.id, qty)
+    if not ok:
+        return ChatResponse(message=t("add_failed", ctx.lang, name=item.name), agentUsed="cart_agent")
+
+    new_cart = ctx.cart + ([] if existing else [{"itemId": item.id, "name": item.name, "price": item.price, "quantity": qty}])
+    if existing:
+        msg = t("already", ctx.lang, name=item.name, qty=existing["quantity"] + qty)
+    else:
+        msg = t("added", ctx.lang, qty=qty, name=item.name)
+
+    if ctx.nlu.entities.get("also_checkout"):
+        ctx.cart = new_cart
+        checkout = await handle_checkout(ctx)
+        checkout.message = f"{msg}\n\n{checkout.message}"
+        checkout.action = checkout.action or "cart_updated"
+        return checkout
+
+    declined = set(ctx.mem.get("upsell_offered") or [])
+    upsell = await check_upsell_triggers(new_cart, ctx.cart_total + item.price * qty, ctx.req.timeOfDay,
+                                         last_added_item={"id": item.id, "name": item.name}, skip_ids=declined)
+    suggestions = []
+    if upsell:
+        msg += f"\n\n{upsell['message']}"
+        suggestions.append(Suggestion(itemId=upsell["itemId"], name=upsell["name"], price=upsell["price"],
+                                      reason="Pairs well", imageUrl=upsell.get("imageUrl", "")))
+        await SessionMemory.update(sid, "upsell_offered", list(declined | {upsell["itemId"]}))
+    return ChatResponse(message=msg, suggestions=suggestions, action="cart_updated", agentUsed="cart_agent",
+                        quickReplies=["Place order ✅", "Add something else", "Show my cart 🛒"])
+
+
+async def handle_remove_item(ctx: TurnContext) -> ChatResponse:
+    live = normalize_cart_items(await get_cart(ctx.req.sessionId)) or ctx.cart
+    raw_name = ctx.nlu.entities.get("item_name") or ""
+    item, conf = menu_tools.find_item_by_name(raw_name)
+    entry = next((c for c in live if item and c["itemId"] == item.id), None)
+    if not entry or conf < 0.7:
+        return ChatResponse(message=t("not_in_cart", ctx.lang, name=raw_name or "That"), agentUsed="cart_agent")
+    ok = bool(entry.get("cartItemId")) and await remove_from_cart(ctx.req.sessionId, entry["cartItemId"])
+    if not ok:
+        return ChatResponse(message=t("add_failed", ctx.lang, name=entry["name"]), agentUsed="cart_agent")
+    return ChatResponse(message=t("removed", ctx.lang, name=entry["name"]), action="cart_updated", agentUsed="cart_agent")
+
+
+async def handle_view_cart(ctx: TurnContext) -> ChatResponse:
+    items = normalize_cart_items(await get_cart(ctx.req.sessionId)) or ctx.cart
+    if not items:
+        return ChatResponse(message=t("cart_empty", ctx.lang), agentUsed="cart_agent",
+                            quickReplies=["Show bestsellers ⭐", "Veg options 🥗"])
+    return ChatResponse(message=t("cart_view", ctx.lang, summary=cart_summary_text(items)), agentUsed="cart_agent",
+                        quickReplies=["Place order ✅", "What goes with this?"])
+
+
+async def handle_upsell(ctx: TurnContext) -> ChatResponse:
+    name = ctx.nlu.entities.get("item_name")
+    base = menu_tools.find_item_by_name(name)[0] if name else None
+    if base is None and ctx.cart:
+        base = menu_tools.get_item(ctx.cart[-1]["itemId"])
+    if base:
+        comps = [c for c in menu_tools.get_complementary(base.id) if c.id not in ctx.cart_ids][:3]
+        if comps:
+            return ChatResponse(
+                message=f"These go great with {base.name}:",
+                suggestions=[Suggestion(itemId=c.id, name=c.name, price=c.price, reason="Perfect pairing", imageUrl=c.imageUrl) for c in comps],
+                agentUsed="upsell_agent",
+            )
+    upsell = await check_upsell_triggers(ctx.cart, ctx.cart_total, ctx.req.timeOfDay, intent="UPSELL_CHECK")
+    if upsell:
+        return ChatResponse(message=upsell["message"], agentUsed="upsell_agent", suggestions=[
+            Suggestion(itemId=upsell["itemId"], name=upsell["name"], price=upsell["price"], reason="Pairs well", imageUrl=upsell.get("imageUrl", ""))])
+    return await handle_recommend(ctx)
+
+
+async def handle_group(ctx: TurnContext) -> ChatResponse:
+    size = int(ctx.nlu.entities.get("group_size") or ctx.mem.get("group_size") or 4)
+    return await run_group_coordinator(ctx.text, ctx.cart, size, ctx.prefs, ctx.lang, RESTAURANT_NAME)
+
+
+async def handle_checkout(ctx: TurnContext) -> ChatResponse:
+    sid = ctx.req.sessionId
+    if ctx.mem.get("order_flow") == "traditional":
+        return ChatResponse(message=t("traditional", ctx.lang), agentUsed="checkout_agent")
+    await SessionMemory.update(sid, "order_flow", "chat")
+
+    validation = await run_order_validation(ctx.cart, sid)
+    if not validation["valid"]:
+        return ChatResponse(message="Before we place it:\n" + "\n".join(f"• {i}" for i in validation["issues"]),
+                            agentUsed="checkout_agent", quickReplies=["Show bestsellers ⭐"])
+
+    summary = cart_summary_text(validation["items"])
+    phone = ctx.mem.get("checkout_phone")
+    if phone:
+        res = await send_otp_via_chat(phone)
+        if res["success"]:
+            return ChatResponse(message=f"Here's your order:\n{summary}\n\n" + t("otp_sent", ctx.lang, phone=mask_phone(phone)),
+                                agentUsed="checkout_agent")
+    return ChatResponse(message=t("ask_phone", ctx.lang, summary=summary), agentUsed="checkout_agent")
+
+
+async def handle_collect_phone(ctx: TurnContext) -> ChatResponse:
+    phone = ctx.nlu.entities["phone"]
+    res = await send_otp_via_chat(phone)
+    if not res["success"]:
+        return ChatResponse(message=t("otp_failed", ctx.lang, reason=res.get("message", "")), agentUsed="checkout_agent")
+    await SessionMemory.update(ctx.req.sessionId, "checkout_phone", phone)
+    return ChatResponse(message=t("otp_sent", ctx.lang, phone=mask_phone(phone)), agentUsed="checkout_agent")
+
+
+async def handle_verify_otp(ctx: TurnContext) -> ChatResponse:
+    sid = ctx.req.sessionId
+    phone = ctx.mem.get("checkout_phone")
+    if not phone:
+        return ChatResponse(message=t("need_phone", ctx.lang), agentUsed="checkout_agent")
+    res = await verify_otp_via_chat(phone, ctx.nlu.entities["otp"])
+    if not res["success"]:
+        return ChatResponse(message=res["message"], agentUsed="checkout_agent")
+    order = await place_order_via_chat(sid, ctx.mem.get("customer_name") or "Guest", phone, res["token"], ctx.req.tableId)
+    if not order["success"]:
+        return ChatResponse(message=order["message"], agentUsed="checkout_agent")
+    await SessionMemory.update_many(sid, {"last_order_id": order["orderId"], "order_flow": None})
+    return ChatResponse(
+        message=t("order_ok", ctx.lang, short=order["orderId"][:8].upper(), wait=order["estimatedWait"]),
+        action=f"redirect:{order['redirectUrl']}", redirectUrl=order["redirectUrl"],
+        clearCart=True, agentUsed="checkout_agent",
+    )
+
+
+async def handle_order_status(ctx: TurnContext) -> ChatResponse:
+    order_id = ctx.mem.get("last_order_id")
+    if not order_id:
+        return ChatResponse(message=t("no_order", ctx.lang), agentUsed="order_agent")
+    order = await get_order_status(order_id)
+    status = (order or {}).get("status", "PENDING")
+    eta = "" if status in ("READY", "DELIVERED") else "It usually takes about 20 minutes from ordering."
+    return ChatResponse(message=t("status", ctx.lang, short=order_id[:8].upper(), status=STATUS_LABELS.get(status, status.lower()), eta=eta),
+                        agentUsed="order_agent", quickReplies=["Call waiter 🙋", "Add a dessert 🍨"])
+
+
+async def handle_call_waiter(ctx: TurnContext) -> ChatResponse:
+    reason = ctx.nlu.entities.get("reason", "assistance")
+    await SessionMemory.update(ctx.req.sessionId, "waiter_requested_at", int(time.time()))
+    key = "bill" if reason == "bill" else "waiter"
+    return ChatResponse(message=t(key, ctx.lang, table=ctx.req.tableId), action=f"call_waiter:{reason}", agentUsed="service_agent")
+
+
+HANDLERS = {
+    "GREET": handle_greet,
+    "RECOMMEND": handle_recommend,
+    "FALLBACK": handle_recommend,
+    "ADD_ITEM": handle_add_item,
+    "REMOVE_ITEM": handle_remove_item,
+    "VIEW_CART": handle_view_cart,
+    "UPSELL_CHECK": handle_upsell,
+    "GROUP_MERGE": handle_group,
+    "CHECKOUT": handle_checkout,
+    "COLLECT_PHONE": handle_collect_phone,
+    "VERIFY_OTP": handle_verify_otp,
+    "ORDER_STATUS": handle_order_status,
+    "CALL_WAITER": handle_call_waiter,
+}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Pipeline
+# ─────────────────────────────────────────────────────────────────────────────
 
 async def run_orchestrator(req: ChatRequest) -> ChatResponse:
-    import json
-    add_item_result = None
+    trace_id = uuid.uuid4().hex[:12]
+    started = time.perf_counter()
 
-    # 1. Extract cart list and total safely from dict or list
-    cart_summary = req.cartSummary
-    if isinstance(cart_summary, dict):
-        cart_list = cart_summary.get("items", [])
-        cart_total = cart_summary.get("total", 0.0)
-    else:
-        cart_list = cart_summary or []
-        cart_total = sum(item.get("price", 0) * (item.get("quantity") or item.get("qty", 1)) for item in cart_list)
+    # [1] Input guardrails
+    guard = check_input(req.message)
+    if not guard.allowed:
+        logger.warning(f"[{trace_id}] input blocked: {guard.category} | {redact(guard.text)[:120]}")
+        return ChatResponse(message=guard.reply, agentUsed=f"guardrail:{guard.category}", traceId=trace_id,
+                            quickReplies=["Show bestsellers ⭐", "Veg options 🥗"])
 
-    # Normalize items in cart_list to support both 'qty' and 'quantity', 'itemId' and 'menuItemId'
-    normalized_cart = []
-    for item in cart_list:
-        normalized_cart.append({
-            "itemId": item.get("itemId") or item.get("menuItemId"),
-            "menuItemId": item.get("menuItemId") or item.get("itemId"),
-            "name": item.get("name"),
-            "price": item.get("price"),
-            "quantity": item.get("quantity") or item.get("qty", 1),
-            "qty": item.get("qty") or item.get("quantity", 1)
-        })
-    cart_list = normalized_cart
+    if not menu_tools.MENU_CACHE:
+        await menu_tools.load_menu()
 
-    # 1. Always run NLU agent first
-    nlu_result = await run_nlu(req.message)
-    logger.info(f"NLU Intent: {nlu_result.intent}")
+    # [2] Context
+    cart, cart_total = _parse_cart(req.cartSummary)
+    mem = await SessionMemory.get(req.sessionId)
+    history = await SessionMemory.get_working_memory(req.sessionId)
 
-    # Intercept generic ADD_ITEM intent and change to CHECKOUT
-    if nlu_result.intent == "ADD_ITEM":
-        item_name = nlu_result.entities.get("item_name")
-        is_checkout_phrase = False
-        message_lower = req.message.lower().strip()
-        checkout_phrases = [
-            "order this item", "order this", "order now", "place order",
-            "place this order", "checkout now", "complete order", "confirm order",
-            "order please", "order kar do", "order karo", "order kro", "bas order karo",
-            "sirf order", "order de do", "order kardo", "karwa do", "karwa",
-            "bas itna", "order place", "final order"
-        ]
-        generic_item_names = ["this", "it", "item", "this item", "that", "the item",
-                               "everything", "all", "order", "now", "order now",
-                               "order this", "order this item", "please", "yes", "ok"]
-        if not item_name or item_name.lower().strip() in generic_item_names:
-            is_checkout_phrase = True
-        for phrase in checkout_phrases:
-            if phrase in message_lower:
-                is_checkout_phrase = True
-        if is_checkout_phrase:
-            nlu_result.intent = "CHECKOUT"
-            logger.info("Redirected intent from ADD_ITEM to CHECKOUT due to generic order/checkout phrase.")
+    # [3] NLU + resolution
+    nlu = resolve_intent(await run_nlu(guard.text, format_history(history)), history)
+    prefs = {**(req.preferences or {}), **mem.get("preferences", {}), **nlu.preferences}
+    if prefs.get("non_veg") and nlu.preferences.get("non_veg"):
+        prefs.pop("veg_only", None)  # explicit ask this turn beats stored preference
+    ctx = TurnContext(req=req, text=guard.text, trace_id=trace_id, nlu=nlu, cart=cart, cart_total=cart_total,
+                      prefs=prefs, mem=mem, history=history, lang=nlu.language_detected, flags=guard.flags)
 
-    # 2. Run sentiment agent (async, non-blocking) if message length > 10 chars
-    asyncio.create_task(monitor_sentiment(req.sessionId, req.message))
+    sentiment = await monitor_sentiment(req.sessionId, guard.text)
 
-    # 3. Read session memory for context
-    working_memory = await SessionMemory.get_working_memory(req.sessionId)
-    session_mem = await SessionMemory.get(req.sessionId)
-    session_prefs = session_mem.get("preferences", {})
-    should_rephrase = session_mem.get("should_rephrase", False)
-    session_sentiment = session_mem.get("sentiment", "neutral")
-    
-    # Merge NLU preferences with session preferences (session preferences take lower priority to current turn)
-    merged_prefs = {**session_prefs, **nlu_result.preferences}
-    
-    # 4. Do not mutate req.message here, pass working_memory to agents that need it.
-    
-    # Route by intent
-    response: ChatResponse = None
+    # [4] Route
+    handler = HANDLERS.get(nlu.intent, handle_recommend)
+    try:
+        response = await handler(ctx)
+    except Exception as e:
+        logger.exception(f"[{trace_id}] handler {nlu.intent} crashed: {e!r}")
+        response = ChatResponse(message="Sorry, something went wrong on my side. You can keep ordering from the menu while I recover.",
+                                agentUsed="orchestrator:error", quickReplies=["Show bestsellers ⭐"])
 
-    if nlu_result.intent == "GREET" and not working_memory:
-        response = await run_greeter(req.message, nlu_result.language_detected)
-        
-    elif nlu_result.intent in ("RECOMMEND", "FALLBACK"):
-        response = await run_recommendation(req.message, req.timeOfDay, merged_prefs, cart_list, nlu_result.language_detected, working_memory)
-        
-    elif nlu_result.intent == "ADD_ITEM":
-        from tools.cart_tools import add_to_cart
-        from tools.menu_tools import search_menu
-        item_name = nlu_result.entities.get("item_name")
-        if not item_name:
-            item_name = req.message
-            
-        results = search_menu(item_name, {})
-        if results:
-            best_match = results[0]
-            # Add to cart
-            await add_to_cart(req.sessionId, best_match.id, 1)
-            
-            # Check if this ADD_ITEM intent also had a checkout phrase
-            if nlu_result.entities.get("also_checkout"):
-                # Redirect to CHECKOUT flow
-                nlu_result.intent = "CHECKOUT"
-                # Update cart list for CHECKOUT flow
-                req.cartSummary = await SessionMemory.get(req.sessionId) 
-                cart_list.append({"itemId": best_match.id, "name": best_match.name, "price": best_match.price, "quantity": 1})
-                
-                # Pre-fill working memory for CHECKOUT response so Zara knows an item was just added
-                working_memory = f"Assistant just added {best_match.name} to the cart. " + working_memory
-            else:
-                zara_msg = await generate_zara_response(
-                    intent="ADD_ITEM",
-                    user_message=req.message,
-                    language=nlu_result.language_detected,
-                    context_data={"item_added": best_match.name},
-                    should_rephrase=True,
-                    working_memory=working_memory
-                )
-                if not zara_msg:
-                    zara_msg = f"I've added {best_match.name} to your cart!"
-                response = ChatResponse(
-                    message=zara_msg,
-                    suggestions=[],
-                    action="cart_updated",
-                    agentUsed="orchestrator"
-                )
-        else:
-            response = await run_recommendation(item_name, req.timeOfDay, merged_prefs, cart_list, nlu_result.language_detected, working_memory)
-            response.message = f"We don't have '{item_name}' but here's something similar: " + response.message
-            
-    elif nlu_result.intent == "UPSELL_CHECK":
-        if cart_list:
-            last_item_id = cart_list[-1].get("itemId") or cart_list[-1].get("menuItemId")
-            from tools.menu_tools import get_complementary
-            comps = get_complementary(last_item_id)
-            if comps:
-                from models.schemas import Suggestion
-                response = ChatResponse(
-                    message="Here are some things that go well with your order:",
-                    suggestions=[
-                        Suggestion(itemId=c.id, name=c.name, price=c.price, reason="Pairs perfectly!", imageUrl=getattr(c, "imageUrl", ""))
-                        for c in comps[:3]
-                    ],
-                    action=None,
-                    agentUsed="upsell_agent"
-                )
-            else:
-                response = await run_recommendation("beverages drinks", req.timeOfDay, merged_prefs, cart_list, nlu_result.language_detected, working_memory)
-        else:
-            response = await run_recommendation("beverages drinks", req.timeOfDay, merged_prefs, cart_list, nlu_result.language_detected, working_memory)
-        
-    elif nlu_result.intent == "GROUP_MERGE":
-        group_size = nlu_result.entities.get("group_size", 4)
-        response = await run_group_coordinator(req.message, cart_list, group_size)
-        
-    
-    if nlu_result.intent == "CHECKOUT":
-        order_flow = session_mem.get("order_flow")
-        if order_flow == "traditional":
-            zara_msg = "It looks like you're already checking out in the main menu! Please complete your order there."
-            response = ChatResponse(message=zara_msg, action=None, agentUsed="order_validation_agent")
-        else:
-            await SessionMemory.update(req.sessionId, "order_flow", "chat")
-            val_res = await run_order_validation(cart_list, req.sessionId)
-            
-            cart_summary_text = "\\n".join([
-                f"• {item.get('name')} x{item.get('quantity') or item.get('qty', 1)} — ₹{item.get('price', 0)}" + (" (added from menu)" if item.get('addedBy') and item.get('addedBy') != "Zara" else "")
-                for item in cart_list
-            ])
-            total_price = sum((float(item.get('price', 0)) * (item.get('quantity') or item.get('qty', 1))) for item in cart_list)
-            cart_summary_text += f"\\nTotal: ₹{total_price}"
+    if (sentiment == "frustrated" or mem.get("should_rephrase")) and nlu.intent in ("RECOMMEND", "FALLBACK"):
+        response.message = t("frustrated", ctx.lang) + response.message[:1].lower() + response.message[1:]
+        if "Call waiter 🙋" not in response.quickReplies:
+            response.quickReplies = (response.quickReplies + ["Call waiter 🙋"])[:4]
 
-            if val_res.get("valid"):
-                phone = session_mem.get("checkout_phone") or session_mem.get("customer_phone")
-                otp_verified = session_mem.get("otp_verified", False)
-                if phone and otp_verified:
-                    from tools.checkout_tools import place_order_via_chat
-                    order_res = await place_order_via_chat(req.sessionId, "Guest", phone, "pre-verified", req.tableId)
-                    order_id = order_res.get('orderId')
-                    redirect_url = order_res.get('redirectUrl', f'/table/{req.tableId}/confirmation?orderId={order_id}')
-                    response = ChatResponse(
-                        message=f"Order placed! Your order ID is #{order_id or 'UNKNOWN'}",
-                        action=f"redirect:{redirect_url}",
-                        agentUsed="checkout_agent"
-                    )
-                elif phone:
-                    from tools.checkout_tools import send_otp_via_chat
-                    res = await send_otp_via_chat(phone)
-                    await SessionMemory.update(req.sessionId, "checkout_phone", phone)
-                    response = ChatResponse(
-                        message=f"Your order looks perfect! I've sent an OTP to {phone}. Please enter it to confirm.",
-                        action=None,
-                        agentUsed="checkout_agent"
-                    )
-                else:
-                    zara_msg = await generate_zara_response(
-                        intent="CHECKOUT",
-                        user_message=req.message,
-                        language=nlu_result.language_detected,
-                        context_data={"valid": True, "issues": [], "cart_summary": cart_summary_text},
-                        should_rephrase=should_rephrase,
-                        working_memory=working_memory
-                    )
-                    if not zara_msg:
-                        zara_msg = f"Before we confirm — here's what's in your order:\\n{cart_summary_text}\\n\\nTo place the order, please provide your 10-digit mobile number."
-                    response = ChatResponse(message=zara_msg, action=None, agentUsed="order_validation_agent")
-            else:
-                issues = "\\n".join(val_res.get("issues", []))
-                zara_msg = await generate_zara_response(
-                    intent="CHECKOUT",
-                    user_message=req.message,
-                    language=nlu_result.language_detected,
-                    context_data={"valid": False, "issues": val_res.get("issues", []), "cart_summary": cart_summary_text},
-                    should_rephrase=should_rephrase,
-                    working_memory=working_memory
-                )
-                response = ChatResponse(
-                    message=zara_msg or f"There are a few issues with your cart:\\n{issues}",
-                    action=None,
-                    agentUsed="order_validation_agent"
-                )
+    # [5] Output guardrails
+    response = guard_output(response, prefs, ctx.cart_ids, ctx.flags)
+    response.traceId = trace_id
 
-    elif nlu_result.intent == "COLLECT_PHONE":
-        from tools.checkout_tools import send_otp_via_chat
-        phone = nlu_result.entities.get("phone", "")
-        if phone:
-            res = await send_otp_via_chat(phone)
-            await SessionMemory.update(req.sessionId, "checkout_phone", phone)
-            zara_msg = await generate_zara_response(
-                intent="COLLECT_PHONE",
-                user_message=req.message,
-                language=nlu_result.language_detected,
-                context_data={"phone": phone, "success": res.get("success", False), "api_msg": res.get("message", "")}
-            )
-            if not zara_msg:
-                zara_msg = res.get("message")
-        else:
-            zara_msg = await generate_zara_response(
-                intent="COLLECT_PHONE",
-                user_message=req.message,
-                language=nlu_result.language_detected,
-                context_data={"phone": "", "success": False, "api_msg": ""}
-            )
-            if not zara_msg:
-                zara_msg = "I couldn't quite catch your phone number. Could you please provide a valid 10-digit number?"
-                
-        response = ChatResponse(
-            message=zara_msg,
-            action=None,
-            agentUsed="checkout_agent"
-        )
-            
-    elif nlu_result.intent == "VERIFY_OTP":
-        from tools.checkout_tools import verify_otp_via_chat, place_order_via_chat
-        mem = await SessionMemory.get(req.sessionId)
-        phone = mem.get("checkout_phone")
-        otp = nlu_result.entities.get("otp", "")
-        if not phone:
-            zara_msg = "Please provide your mobile number first so I can send you an OTP."
-            response = ChatResponse(
-                message=zara_msg,
-                action=None,
-                agentUsed="checkout_agent"
-            )
-        else:
-            res = await verify_otp_via_chat(phone, otp)
-            if res.get("success"):
-                await SessionMemory.update(req.sessionId, "otp_verified", True)
-                order_res = await place_order_via_chat(req.sessionId, "Guest", phone, res.get("token"))
-                zara_msg = await generate_zara_response(
-                    intent="VERIFY_OTP",
-                    user_message=req.message,
-                    language=nlu_result.language_detected,
-                    context_data={"success": True, "api_msg": order_res.get("message", "")}
-                )
-                if not zara_msg:
-                    zara_msg = order_res.get("message")
-                response = ChatResponse(
-                    message=zara_msg,
-                    action=None,
-                    agentUsed="checkout_agent"
-                )
-                if order_res.get("redirectUrl"):
-                    response.action = f"redirect:{order_res['redirectUrl']}"
-            else:
-                zara_msg = await generate_zara_response(
-                    intent="VERIFY_OTP",
-                    user_message=req.message,
-                    language=nlu_result.language_detected,
-                    context_data={"success": False, "api_msg": res.get("message", "")}
-                )
-                if not zara_msg:
-                    zara_msg = res.get("message")
-                response = ChatResponse(
-                    message=zara_msg,
-                    action=None,
-                    agentUsed="checkout_agent"
-                )
-            
-    else: # FALLBACK
-        # The user instructed that FALLBACK should also be caught and directed to run_recommendation.
-        # But just in case any weird path hits this else statement, we can safely just run_recommendation directly.
-        response = await run_recommendation(
-            message=req.message,
-            time_of_day=req.timeOfDay,
-            preferences=merged_prefs,
-            cart_summary=cart_list,
-            language_detected=nlu_result.language_detected,
-            working_memory=working_memory
-        )
-
-
-
-    asyncio.create_task(update_context(req.sessionId, nlu_result.preferences, nlu_result.language_detected, nlu_result.entities, req.message))
-
-    await SessionMemory.append_exchange(req.sessionId, "user", req.message)
+    # [6] Memory
+    _spawn(update_context(req.sessionId, nlu.preferences, nlu.language_detected, nlu.entities, guard.text))
+    await SessionMemory.append_exchange(req.sessionId, "user", guard.text)
     await SessionMemory.append_exchange(req.sessionId, "assistant", response.message)
 
+    logger.info(f"[{trace_id}] intent={nlu.intent} agent={response.agentUsed} sugg={len(response.suggestions)} "
+                f"lang={ctx.lang} {int((time.perf_counter() - started) * 1000)}ms | {redact(guard.text)[:80]}")
     return response
-
-def get_zara_prompt(
-    intent: str,
-    user_message: str,
-    language: str,
-    context_data: dict,
-    should_rephrase: bool = False,
-    working_memory: str = ""
-) -> tuple[str, str]:
-    """
-    Generates the system prompt for Zara based on context.
-    If should_rephrase=True, Zara uses a gentler, more simplified tone.
-    """
-    # Tone modifier when user is frustrated/confused
-    tone_note = ""
-    if should_rephrase:
-        tone_note = "\n\nIMPORTANT: The user seems frustrated or confused. Be extra warm, empathetic, and concise. Acknowledge their frustration briefly, simplify your language, and offer ONE clear, actionable step. Do NOT suggest multiple things at once."
-
-    # Construct the prompt based on the intent
-    if intent == "ADD_ITEM":
-        item_name = context_data.get("item_added", "the item")
-        already_in_cart = context_data.get("already_in_cart", False)
-        upsell_msg = context_data.get("upsell_msg", "")
-        
-        system_prompt = f"""You are Zara, a warm, witty, and natural dining assistant at Spice Garden.
-Your job is to generate a conversational response to the user's request.
-The user wants to order/add the item: "{item_name}".
-
-Context:
-- Is item already in the cart?: {already_in_cart}
-- Next quantity (if already in cart): {context_data.get('next_qty', 2)}
-- User's message: "{user_message}"
-- Language detected: {language}
-- Upsell suggestion to mention: {upsell_msg}
-
-Rules:
-1. DO NOT be robotic. Mirror the user's language (Hinglish, English, or Telugu-English) and conversational style.
-2. If already_in_cart is True: state that the item is already added to the cart, and ask "Want to increase quantity to {{next_qty}}?". Do not ask to place the order yet.
-3. If already_in_cart is False: state that you've added the item to their cart, and ask if they want to place the order now or add anything else.
-4. If an upsell suggestion is provided (not empty), weave it in naturally (e.g. "Most people pair it with X. Want to add that too?").
-5. Keep the response brief, conversational, and friendly.
-6. Be concise and natural. Max 2 sentences before showing items.
-7. Do NOT say things like 'I completely understand' or 'I'm here to help' or 'Great choice! By the way...' repeatedly.
-8. Be direct like a friend, not a customer service bot.
-9. If user says 'no' to an upsell, STOP upselling immediately.
-10. Never repeat the same upsell suggestion twice in one session.
-11. Return only the plain conversational message, do not add any JSON or tags.{tone_note}"""
-
-    elif intent == "CHECKOUT":
-        validation_valid = context_data.get("valid", True)
-        validation_issues = context_data.get("issues", [])
-        cart_summary = context_data.get("cart_summary", "")
-        
-        system_prompt = f"""You are Zara, a warm, witty, and natural dining assistant at Spice Garden.
-Your job is to generate a conversational response to the user wanting to checkout/place their order.
-
-Context:
-- Is cart valid?: {validation_valid}
-- Issues in cart: {validation_issues}
-- Cart summary:
-{cart_summary}
-- User's message: "{user_message}"
-- Language detected: {language}
-- Recent Conversation Memory: {working_memory}
-
-Rules:
-1. Mirror the user's language (Hinglish, English, or Telugu-English). If they used Hinglish, respond in Hinglish.
-2. Always read the current cart before confirming order. The cart may contain items added by the user directly from the menu AND items added via chat. Treat them all equally. Never ask the user to re-add items already in cart. Summarize the complete cart contents before taking phone number.
-3. If cart is valid: ask them to provide their 10-digit mobile number to receive an OTP and place the order.
-4. If cart is invalid: list the issues politely and guide them to resolve them.
-5. Keep the response brief, warm, and conversational.
-5. Be concise and natural. Max 2 sentences before showing items.
-6. Do NOT say things like 'I completely understand' or 'I'm here to help' or 'Great choice! By the way...' repeatedly.
-7. Be direct like a friend, not a customer service bot.
-8. Return only the plain conversational message, do not add any JSON or tags.{tone_note}"""
-
-    elif intent == "COLLECT_PHONE":
-        phone = context_data.get("phone", "")
-        success = context_data.get("success", False)
-        api_msg = context_data.get("api_msg", "")
-        
-        system_prompt = f"""You are Zara, a warm, witty, and natural dining assistant at Spice Garden.
-Your job is to generate a conversational response after a user provided their phone number.
-
-Context:
-- Did OTP send succeed?: {success}
-- User's phone: "{phone}"
-- API response message: "{api_msg}"
-- User's message: "{user_message}"
-- Language detected: {language}
-
-Rules:
-1. Mirror the user's language (Hinglish, English, or Telugu-English).
-2. If OTP send succeeded: inform them that the OTP has been sent and they should enter the code.
-3. If OTP send failed or phone is invalid: explain the error or ask them to provide a valid 10-digit mobile number.
-4. Keep it brief, warm, and helpful.
-5. Be concise and natural. Max 2 sentences before showing items.
-6. Do NOT say things like 'I completely understand' or 'I'm here to help' or 'Great choice! By the way...' repeatedly.
-7. Be direct like a friend, not a customer service bot.
-8. Return only the plain conversational message, do not add any JSON or tags."""
-
-    elif intent == "VERIFY_OTP":
-        success = context_data.get("success", False)
-        api_msg = context_data.get("api_msg", "")
-        
-        system_prompt = f"""You are Zara, a warm, witty, and natural dining assistant at Spice Garden.
-Your job is to generate a conversational response after verification of OTP.
-
-Context:
-- Did OTP verification succeed?: {success}
-- API response message: "{api_msg}"
-- User's message: "{user_message}"
-- Language detected: {language}
-
-Rules:
-1. Mirror the user's language (Hinglish, English, or Telugu-English).
-2. If verification succeeded: tell them the order is confirmed and they are being redirected.
-3. If verification failed: tell them the OTP is incorrect or expired, and ask them to try again.
-4. Keep it brief, warm, and helpful.
-5. Be concise and natural. Max 2 sentences before showing items.
-6. Do NOT say things like 'I completely understand' or 'I'm here to help' or 'Great choice! By the way...' repeatedly.
-7. Be direct like a friend, not a customer service bot.
-8. Return only the plain conversational message, do not add any JSON or tags."""
-
-    else:
-        return "", ""
-
-    return system_prompt, user_message
-
-
-async def generate_zara_response(
-    intent: str,
-    user_message: str,
-    language: str,
-    context_data: dict,
-    should_rephrase: bool = False,
-    working_memory: str = ""
-) -> str:
-    system_prompt, user_msg = get_zara_prompt(intent, user_message, language, context_data, should_rephrase, working_memory)
-    if not system_prompt:
-        return ""
-        
-    llm = ChatGroq(model=GROQ_MODEL, api_key=GROQ_API_KEY, temperature=0.7, max_tokens=150)
-    messages = [
-        SystemMessage(content=system_prompt),
-        HumanMessage(content=user_message)
-    ]
-    try:
-        response = await llm.ainvoke(messages)
-        return str(response.content).strip()
-    except Exception as e:
-        logger.error(f"Failed to generate Zara conversational response: {e}")
-        return ""
